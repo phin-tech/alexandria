@@ -154,15 +154,7 @@ defmodule AlexandriaWeb.DocumentManageLive do
         </p>
       </div>
       <div class="button-row">
-        <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Reader view</a>
-        <a
-          href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"}
-          class="btn btn-sm"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Static snapshot
-        </a>
+        <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Back to document</a>
         <%= if @can_manage do %>
           <% next_vis = if @doc.visibility == "shared", do: "private", else: "shared" %>
           <button type="button" phx-click="toggle_visibility" phx-value-visibility={next_vis} class="btn btn-sm">
@@ -258,6 +250,12 @@ defmodule AlexandriaWeb.DocumentManageLive do
       <div class="side-card">
         <h2 class="side-title">Artifacts &amp; CLI</h2>
         <div class="artifact-links" style="margin-bottom: 1rem;">
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
+            Portable HTML export (with comments &amp; tooltips)
+          </a>
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
+            Archived HTML bytes (immutable, matches SHA-256)
+          </a>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/source"} target="_blank" rel="noopener noreferrer">
             Source XML (application/xml)
           </a>
@@ -266,12 +264,6 @@ defmodule AlexandriaWeb.DocumentManageLive do
           </a>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/ast"} target="_blank" rel="noopener noreferrer">
             Normalized AST JSON
-          </a>
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
-            Static HTML snapshot (reader mode)
-          </a>
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
-            Static HTML snapshot (raw)
           </a>
         </div>
         <pre class="cli-box">alexandria get <%= @pub_id %> --version <%= @version.version %></pre>

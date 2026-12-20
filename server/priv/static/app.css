@@ -1949,3 +1949,231 @@ a:hover {
   background: var(--accent);
   border-color: var(--accent);
 }
+
+/* ==========================================================================
+   Reader Mode Visual Alignment — match Svelte snapshot (document.css) exactly
+   ========================================================================== */
+
+.reader-shell {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-subtle: #f3f1ec;
+  --surface-muted: #f3f1ec;
+  --ink: #1c1917;
+  --ink-secondary: #44403c;
+  --ink-muted: #6f6861;
+  --rule: #e5e1d8;
+  --rule-strong: #cfc9bc;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-soft: #eff4ff;
+  --accent-ink: #1e3a8a;
+  --ok-bg: #f6f8f4;
+  --ok-ink: #3f6212;
+  --ok-border: #bef264;
+  --warn-bg: #fffbeb;
+  --warn-ink: #b45309;
+  --warn-border: #fcd34d;
+  --err-bg: #fef2f2;
+  --err-ink: #b91c1c;
+  --err-border: #fca5a5;
+  --plain-bg: #f6f8f4;
+  --plain-border: #65a30d;
+  --plain-accent: #3f6212;
+  --tech-bg: #f4f6fa;
+  --tech-border: #3b82f6;
+  --tech-accent: #1e40af;
+  --code-bg: #f4f2ed;
+  --code-header: #eae6de;
+  --inline-code-bg: #efece5;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+@media (prefers-color-scheme: dark) {
+  .reader-shell {
+    --bg: #141312;
+    --surface: #1d1b19;
+    --surface-subtle: #25221f;
+    --surface-muted: #25221f;
+    --ink: #eceae4;
+    --ink-secondary: #cdc8bf;
+    --ink-muted: #9a938a;
+    --rule: #322e29;
+    --rule-strong: #49433c;
+    --accent: #7aa2ff;
+    --accent-hover: #93b4ff;
+    --accent-soft: #1a243d;
+    --accent-ink: #b9ceff;
+    --ok-bg: #192116;
+    --ok-ink: #bef264;
+    --ok-border: #4d7c0f;
+    --warn-bg: #2a2112;
+    --warn-ink: #fbbf24;
+    --warn-border: #92400e;
+    --err-bg: #2d1717;
+    --err-ink: #f87171;
+    --err-border: #991b1b;
+    --plain-bg: #192116;
+    --plain-border: #84cc16;
+    --plain-accent: #bef264;
+    --tech-bg: #171e2b;
+    --tech-border: #60a5fa;
+    --tech-accent: #93c5fd;
+    --code-bg: #1a1816;
+    --code-header: #262320;
+    --inline-code-bg: #2a2622;
+  }
+
+  .reader-shell .r-mermaid-wrap {
+    background: #ffffff;
+  }
+}
+
+.reader-shell a {
+  color: var(--accent);
+}
+
+.reader-shell .r-topbar {
+  background: color-mix(in srgb, var(--bg) 92%, var(--surface));
+  border-bottom: 1px solid var(--rule);
+}
+
+.reader-shell .r-topbar-inner {
+  max-width: 1120px;
+  padding: 0.55rem 1.5rem;
+}
+
+.reader-shell .r-document {
+  max-width: 780px;
+}
+
+.reader-shell .r-title {
+  font-family: var(--font-serif);
+  font-size: clamp(2.1rem, 4vw, 2.85rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+
+.reader-shell .r-subtitle {
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  color: var(--ink-secondary);
+}
+
+.reader-shell .r-summary {
+  background: var(--surface-subtle);
+  border-left: 3px solid var(--accent);
+  color: var(--ink-secondary);
+}
+
+.reader-shell .r-toc {
+  background: var(--surface-subtle);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.reader-shell .r-paragraph {
+  font-size: 1rem;
+  line-height: 1.72;
+  color: var(--ink);
+}
+
+.reader-shell .r-comparison-plain {
+  background: var(--plain-bg);
+  border: 1px solid var(--rule);
+  border-left: 3.5px solid var(--plain-border);
+  border-top: 1px solid var(--rule);
+}
+
+.reader-shell .r-comparison-plain .r-comparison-head {
+  color: var(--plain-accent);
+}
+
+.reader-shell .r-comparison-tech {
+  background: var(--tech-bg);
+  border: 1px solid var(--rule);
+  border-left: 3.5px solid var(--tech-border);
+  border-top: 1px solid var(--rule);
+}
+
+.reader-shell .r-comparison-tech .r-comparison-head {
+  color: var(--tech-accent);
+}
+
+.reader-shell .r-code-block {
+  background: var(--code-bg);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.reader-shell .r-code-header {
+  background: var(--code-header);
+  color: var(--ink-secondary);
+}
+
+.reader-shell .r-inline-code {
+  background: var(--inline-code-bg);
+  border: none;
+  color: var(--ink);
+  font-size: 0.87em;
+  padding: 0.14em 0.36em;
+  border-radius: 4px;
+}
+
+.reader-shell .r-definition {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+}
+
+.reader-shell .r-callout-warning {
+  background: var(--warn-bg);
+  border-left-color: var(--warn-ink);
+}
+
+.reader-shell .r-callout-note {
+  background: var(--tech-bg);
+  border-left-color: var(--tech-border);
+}
+
+.reader-shell .r-callout-tip {
+  background: var(--plain-bg);
+  border-left-color: var(--plain-border);
+}
+
+.reader-shell .r-callout-caution {
+  background: var(--err-bg);
+  border-left-color: var(--err-ink);
+}
+
+.reader-shell .r-chart-bar {
+  fill: var(--accent);
+}
+
+.reader-shell .r-table tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--surface-subtle) 45%, transparent);
+}
+
+.reader-shell .r-table thead th {
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.reader-shell .btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.reader-shell .btn-primary:hover {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}

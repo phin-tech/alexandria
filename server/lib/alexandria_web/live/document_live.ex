@@ -390,15 +390,6 @@ defmodule AlexandriaWeb.DocumentLive do
           <span :if={@open_count > 0} class="r-open-pill" title="Open annotations">
             <%= @open_count %> open
           </span>
-          <a
-            href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"}
-            class="btn btn-sm"
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Open static zero-JS HTML snapshot"
-          >
-            Snapshot
-          </a>
           <a href={~p"/documents/#{@pub_id}/manage"} class="btn btn-sm">
             Manage →
           </a>

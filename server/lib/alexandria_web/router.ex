@@ -120,7 +120,7 @@ defmodule AlexandriaWeb.Router do
       live "/", LibraryLive, :index
       live "/login", AuthLive, :login
       live "/register", AuthLive, :register
-      live "/documents/:id", DocumentLive, :show
+      live "/documents/:id", DocumentEditLive, :show
       live "/documents/:id/edit", DocumentEditLive, :edit
       live "/documents/:id/manage", DocumentManageLive, :manage
       live "/documents/:id/v/:version", DocumentLive, :version

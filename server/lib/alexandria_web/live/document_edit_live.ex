@@ -24,8 +24,9 @@ defmodule AlexandriaWeb.DocumentEditLive do
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     user = socket.assigns[:current_user]
+    required = if(socket.assigns[:live_action] == :edit, do: :comment, else: :read)
 
-    case Documents.authorize_role(user, id, :comment) do
+    case Documents.authorize_role(user, id, required) do
       {:ok, doc, role} ->
         version = Documents.get_version(doc, "latest")
         ast = load_ast(doc, version)
@@ -37,26 +38,30 @@ defmodule AlexandriaWeb.DocumentEditLive do
           Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)
         end
 
+        user_payload =
+          if user do
+            %{id: user.id, name: user.name || user.email}
+          else
+            %{id: "anon", name: "Viewer"}
+          end
+
         config = %{
           docId: doc.id,
           pubId: pub_id,
           role: Documents.role_name(role),
-          user: %{
-            id: user.id,
-            name: user.name || user.email
-          },
+          user: user_payload,
           socketUrl: "/collab",
           version: if(version, do: version.version, else: doc.latest_version),
           initialAst: ast,
           annotations: annotations,
-          backUrl: ~p"/documents/#{pub_id}",
+          backUrl: ~p"/",
           manageUrl: ~p"/documents/#{pub_id}/manage"
         }
 
         {:ok,
          socket
          |> assign(:load_editor, true)
-         |> assign(:page_title, "Edit · #{doc.title}")
+         |> assign(:page_title, doc.title)
          |> assign(:doc, doc)
          |> assign(:pub_id, pub_id)
          |> assign(:topic, topic)
@@ -74,8 +79,8 @@ defmodule AlexandriaWeb.DocumentEditLive do
       {:error, :forbidden} ->
         {:ok,
          socket
-         |> put_flash(:error, "You need commenter role or higher to open the editor.")
-         |> redirect(to: ~p"/documents/#{id}")}
+         |> put_flash(:error, if(required == :comment, do: "You need commenter role or higher to open the editor.", else: "You do not have permission to view this private document."))
+         |> redirect(to: if(required == :comment, do: ~p"/documents/#{id}", else: ~p"/"))}
 
       {:error, :not_found} ->
         {:ok,

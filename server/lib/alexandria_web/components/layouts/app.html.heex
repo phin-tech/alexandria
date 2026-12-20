@@ -1,0 +1,37 @@
+<div class="site-shell">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href={~p"/"} class="brand">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <span class="brand-text">Alexandria</span>
+      </a>
+      <nav class="topnav" aria-label="Primary">
+        <a href={~p"/"} class="nav-link">Library</a>
+        <%= if assigns[:current_user] do %>
+          <a href={~p"/documents/new"} class="nav-link">Publish</a>
+          <a href={~p"/settings/tokens"} class="nav-link">API Tokens</a>
+          <span class="nav-divider" aria-hidden="true"></span>
+          <span class="nav-user"><%= @current_user.name || @current_user.email %></span>
+          <.link href={~p"/session"} method="delete" class="nav-link nav-muted">
+            Sign out
+          </.link>
+        <% else %>
+          <a href={~p"/login"} class="nav-link">Sign in</a>
+          <a href={~p"/register"} class="btn btn-primary btn-sm">Create account</a>
+        <% end %>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-content">
+    <.flash_group flash={@flash} />
+    <%= @inner_content %>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span>Alexandria · Portable, immutable knowledge documents</span>
+      <span class="footer-meta">All document content &amp; context is treated as untrusted data.</span>
+    </div>
+  </footer>
+</div>

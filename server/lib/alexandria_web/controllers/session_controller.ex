@@ -1,0 +1,66 @@
+defmodule AlexandriaWeb.SessionController do
+  use AlexandriaWeb, :controller
+
+  alias Alexandria.Accounts
+
+  def create(conn, %{"session" => %{"email" => email, "password" => password}}) do
+    case Accounts.authenticate_user(email, password) do
+      {:ok, user} ->
+        token = Accounts.create_session_token(user)
+
+        conn
+        |> configure_session(renew: true)
+        |> put_session(:session_token, token)
+        |> put_flash(:info, "Welcome back, #{user.name || user.email}.")
+        |> redirect(to: ~p"/")
+
+      {:error, :invalid_credentials} ->
+        conn
+        |> put_flash(:error, "Invalid email or password.")
+        |> redirect(to: ~p"/login")
+    end
+  end
+
+  def create(conn, _params) do
+    conn
+    |> put_flash(:error, "Please enter your email and password.")
+    |> redirect(to: ~p"/login")
+  end
+
+  def register(conn, %{"user" => params}) do
+    case Accounts.register_user(params) do
+      {:ok, user} ->
+        token = Accounts.create_session_token(user)
+
+        conn
+        |> configure_session(renew: true)
+        |> put_session(:session_token, token)
+        |> put_flash(:info, "Account created. Welcome to Alexandria.")
+        |> redirect(to: ~p"/")
+
+      {:error, changeset} ->
+        msg = format_changeset_errors(changeset)
+
+        conn
+        |> put_flash(:error, msg)
+        |> redirect(to: ~p"/register")
+    end
+  end
+
+  def delete(conn, _params) do
+    conn
+    |> configure_session(drop: true)
+    |> put_flash(:info, "Signed out.")
+    |> redirect(to: ~p"/")
+  end
+
+  defp format_changeset_errors(changeset) do
+    Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->
+      Regex.replace(~r"%{(\w+)}", msg, fn _, key ->
+        opts |> Keyword.get(String.to_existing_atom(key), key) |> to_string()
+      end)
+    end)
+    |> Enum.map(fn {field, errs} -> "#{field} #{Enum.join(errs, ", ")}" end)
+    |> Enum.join("; ")
+  end
+end

@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document version="1.0" id="istio-migration-proposal" lang="en">
+  <title>Istio Migration Proposal</title>
+  <subtitle>Adopting Ambient Mode for cluster service-to-service communication</subtitle>
+  <summary>
+    This proposal outlines a phased migration from legacy sidecar proxies to
+    <term ref="def-ambient">Istio Ambient Mode</term>, cutting memory overhead
+    while preserving mutual TLS and Layer 7 policy enforcement.
+  </summary>
+  <meta>
+    <author>Platform Engineering</author>
+    <tag>networking</tag>
+    <tag>istio</tag>
+    <tag>architecture</tag>
+    <status>review</status>
+    <created>2026-12-20T10:00:00Z</created>
+  </meta>
+
+  <section id="overview">
+    <heading>Architecture Overview</heading>
+    <paragraph>
+      We propose adopting Istio Ambient Mode to simplify service-to-service
+      security and observability across production Kubernetes clusters.
+      Refer to the <link href="https://istio.io/latest/docs/ambient/" title="Istio Ambient Docs">official documentation</link>
+      and <cite ref="ref-ambient">[1]</cite> for upstream design rationale.
+    </paragraph>
+
+    <comparison id="ambient-mode" label="Dataplane architecture">
+      <plain>
+        Ambient mode removes the need to run a dedicated proxy container inside
+        every application pod, lowering memory usage and eliminating restart
+        coupling during mesh upgrades.
+      </plain>
+      <technical>
+        Ambient mode splits the dataplane into <term ref="def-ztunnel">ztunnel</term>
+        (a shared L4 node proxy terminating HBONE mTLS tunnels) and optional
+        <inline-code>waypoint</inline-code> Envoy proxies deployed per namespace
+        or service account for L7 policy and telemetry.
+      </technical>
+    </comparison>
+
+    <definition id="def-ambient">
+      <term>Istio Ambient Mode</term>
+      <meaning>
+        A sidecar-less Istio dataplane architecture that layers L4 secure
+        transport at the node level with opt-in L7 waypoint proxies.
+      </meaning>
+    </definition>
+
+    <definition id="def-ztunnel">
+      <term>ztunnel</term>
+      <meaning>
+        A lightweight Rust-based DaemonSet proxy responsible for identity,
+        mTLS encryption, and L4 authorization policies for workloads on its node.
+      </meaning>
+    </definition>
+
+    <code id="ns-label" language="yaml" filename="namespace.yaml" caption="Enroll a namespace in Ambient Mode">apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments
+  labels:
+    istio.io/dataplane-mode: ambient</code>
+  </section>
+
+  <section id="evaluation">
+    <heading>Performance &amp; Resource Evaluation</heading>
+    <paragraph>
+      In staging benchmarks across <strong>50 stateless pods per node</strong>,
+      ambient mode reduced steady-state proxy memory by <em>over 85%</em> while
+      maintaining comparable tail latency.
+    </paragraph>
+
+    <table id="overhead-table">
+      <caption>Observed proxy overhead per 50-pod worker node</caption>
+      <columns>
+        <column align="left">Dataplane Mode</column>
+        <column align="right">Memory (MiB)</column>
+        <column align="right">p99 Latency (ms)</column>
+        <column align="center">Sidecar Restarts</column>
+      </columns>
+      <row>
+        <cell>Sidecar (Envoy per pod)</cell>
+        <cell>1280</cell>
+        <cell>4.8</cell>
+        <cell>Required</cell>
+      </row>
+      <row>
+        <cell>Ambient (L4 ztunnel only)</cell>
+        <cell>145</cell>
+        <cell>3.9</cell>
+        <cell>None</cell>
+      </row>
+      <row>
+        <cell>Ambient (L4 + shared waypoint)</cell>
+        <cell>310</cell>
+        <cell>4.6</cell>
+        <cell>None</cell>
+      </row>
+    </table>
+
+    <chart id="memory-chart" type="bar" unit="MiB">
+      <title>Steady-State Mesh Memory per Node</title>
+      <caption>Lower is better; measured on 4 vCPU worker nodes with 50 pods.</caption>
+      <series name="Memory Usage">
+        <point label="Sidecar" value="1280"/>
+        <point label="Ambient L4" value="145"/>
+        <point label="Ambient L4+L7" value="310"/>
+      </series>
+    </chart>
+
+    <figure id="fig-topology" alt="ASCII diagram of ambient mode traffic flow">
+      <diagram format="ascii">Pod A --&gt; [ztunnel (Node 1)] ===HBONE mTLS===&gt; [ztunnel (Node 2)] --&gt; Pod B
+                                       |
+                              (optional L7 waypoint)</diagram>
+      <caption>Zero-trust transport between worker nodes using HBONE tunnels.</caption>
+    </figure>
+  </section>
+
+  <section id="rollout">
+    <heading>Phased Rollout Plan</heading>
+    <list id="rollout-steps" ordered="true">
+      <item>Upgrade control plane to Istio 1.24+ with <inline-code>ambient</inline-code> profile enabled.</item>
+      <item>Enroll internal tooling namespaces with zero L7 policies and validate telemetry.</item>
+      <item>Deploy namespace waypoints for services requiring HTTP routing or header-based authz.</item>
+      <item>Migrate remaining production workloads and decommission legacy sidecar webhooks.</item>
+    </list>
+
+    <callout id="callout-cni" kind="warning">
+      <title>CNI ordering requirement</title>
+      <paragraph>
+        Ensure the <strong>istio-cni</strong> DaemonSet reports ready on every node
+        before labeling namespaces with <inline-code>istio.io/dataplane-mode: ambient</inline-code>,
+        otherwise traffic redirection rules will not be programmed for existing pods.
+      </paragraph>
+    </callout>
+
+    <quote id="quote-rationale">
+      <paragraph>
+        Separating L4 transport security from L7 application processing keeps the
+        default dataplane minimal, auditable, and cheap to operate.
+      </paragraph>
+      <attribution>Service Mesh Working Group, 2025</attribution>
+    </quote>
+  </section>
+
+  <references id="refs">
+    <reference id="ref-ambient">
+      <title>Istio Ambient Mode Architecture</title>
+      <authors>Istio Maintainers</authors>
+      <url>https://istio.io/latest/docs/ambient/</url>
+      <year>2025</year>
+      <note>Upstream architecture and threat model.</note>
+    </reference>
+  </references>
+</document>

@@ -1,0 +1,114 @@
+defmodule AlexandriaWeb.LibraryLive do
+  use AlexandriaWeb, :live_view
+
+  alias Alexandria.Documents
+
+  @impl true
+  def mount(_params, _session, socket) do
+    user = socket.assigns[:current_user]
+    tags = Documents.list_all_tags(user)
+
+    {:ok,
+     socket
+     |> assign(:page_title, "Library")
+     |> assign(:q, "")
+     |> assign(:visibility, "")
+     |> assign(:tag, "")
+     |> assign(:available_tags, tags)
+     |> assign(:documents, Documents.list_accessible(user))}
+  end
+
+  @impl true
+  def handle_event("filter", params, socket) do
+    user = socket.assigns[:current_user]
+    q = Map.get(params, "q", "")
+    visibility = Map.get(params, "visibility", "")
+    tag = Map.get(params, "tag", "")
+
+    docs = Documents.list_accessible(user, %{"q" => q, "visibility" => visibility, "tag" => tag})
+
+    {:noreply,
+     socket
+     |> assign(:q, q)
+     |> assign(:visibility, visibility)
+     |> assign(:tag, tag)
+     |> assign(:documents, docs)}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Document Library</h1>
+        <p class="page-subtitle">
+          Validated semantic XML proposals, designs, and reports rendered as immutable snapshots.
+        </p>
+      </div>
+      <%= if @current_user do %>
+        <a href={~p"/documents/new"} class="btn btn-primary">Publish document</a>
+      <% end %>
+    </div>
+
+    <form phx-change="filter" phx-submit="filter" class="filter-bar">
+      <input
+        type="search"
+        name="q"
+        value={@q}
+        placeholder="Search titles, subtitles, summaries..."
+        class="input filter-search"
+        phx-debounce="200"
+      />
+      <select name="visibility" class="select filter-select" aria-label="Filter by visibility">
+        <option value="" selected={@visibility == ""}>All visibility</option>
+        <option value="shared" selected={@visibility == "shared"}>Shared</option>
+        <%= if @current_user do %>
+          <option value="private" selected={@visibility == "private"}>Private</option>
+        <% end %>
+      </select>
+      <select name="tag" class="select filter-select" aria-label="Filter by tag">
+        <option value="" selected={@tag == ""}>All tags</option>
+        <%= for t <- @available_tags do %>
+          <option value={t} selected={@tag == t}><%= t %></option>
+        <% end %>
+      </select>
+    </form>
+
+    <%= if @documents == [] do %>
+      <div class="empty-state">
+        <h3>No documents match yet</h3>
+        <p>
+          <%= if @current_user do %>
+            Publish your first semantic XML document via the web editor, HTTP API, or CLI.
+          <% else %>
+            Sign in to view your private documents or publish new ones.
+          <% end %>
+        </p>
+      </div>
+    <% else %>
+      <div class="doc-grid">
+        <%= for doc <- @documents do %>
+          <a href={~p"/documents/#{Documents.public_id(doc)}"} class="doc-card">
+            <div class="doc-card-top">
+              <.visibility_badge visibility={doc.visibility} />
+              <span class="mono" style="color: var(--ink-muted);">v<%= doc.latest_version %></span>
+            </div>
+            <h2 class="doc-card-title"><%= doc.title %></h2>
+            <p :if={doc.subtitle} class="doc-card-subtitle"><%= doc.subtitle %></p>
+            <p :if={doc.summary} class="doc-card-summary"><%= doc.summary %></p>
+            <div :if={doc.tags != []} class="tag-row">
+              <%= for tag <- doc.tags do %>
+                <span class="tag"><%= tag %></span>
+              <% end %>
+            </div>
+            <div class="doc-card-footer">
+              <.status_badge status={doc.status} />
+              <span><%= format_timestamp(doc.updated_at) %></span>
+            </div>
+          </a>
+        <% end %>
+      </div>
+    <% end %>
+    """
+  end
+end

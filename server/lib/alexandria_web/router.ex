@@ -1,0 +1,97 @@
+defmodule AlexandriaWeb.Router do
+  use AlexandriaWeb, :router
+
+  import AlexandriaWeb.Plugs.Auth
+
+  pipeline :browser do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {AlexandriaWeb.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug :fetch_current_user
+  end
+
+  pipeline :api do
+    plug :fetch_session
+    plug :fetch_api_user
+  end
+
+  pipeline :api_auth do
+    plug :require_auth
+  end
+
+  pipeline :api_bearer_auth do
+    plug :require_bearer_auth
+  end
+
+  # Streamable HTTP MCP endpoint powered by anubis_mcp
+  scope "/mcp" do
+    pipe_through :api
+
+    forward "/", Anubis.Server.Transport.StreamableHTTP.Plug, server: Alexandria.MCPServer
+  end
+
+  # Public API v1 routes (reads work anonymously for shared docs; auth unlocks private docs)
+  scope "/api/v1", AlexandriaWeb.API do
+    pipe_through :api
+
+    get "/health", HealthController, :index
+    post "/auth/register", AuthController, :register
+    post "/auth/tokens", AuthController, :create_token
+    post "/validate", ValidateController, :create
+
+    get "/documents", DocumentController, :index
+    get "/documents/:id", DocumentController, :show
+    get "/documents/:id/versions", DocumentController, :list_versions
+    get "/documents/:id/versions/:version", DocumentController, :show_version
+    get "/documents/:id/versions/:version/source", DocumentController, :source
+    get "/documents/:id/versions/:version/rendered", DocumentController, :rendered
+    get "/documents/:id/versions/:version/manifest", DocumentController, :manifest
+    get "/documents/:id/versions/:version/ast", DocumentController, :ast
+    get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
+  end
+
+  # Authenticated API v1 mutations & token management
+  scope "/api/v1", AlexandriaWeb.API do
+    pipe_through [:api, :api_bearer_auth]
+
+    get "/auth/tokens", AuthController, :list_tokens
+    delete "/auth/tokens/:id", AuthController, :revoke_token
+    post "/documents", DocumentController, :create
+    patch "/documents/:id", DocumentController, :update
+    post "/documents/:id/versions", DocumentController, :create_version
+  end
+
+  # Public OIDC config endpoint
+  scope "/api/v1", AlexandriaWeb do
+    pipe_through :api
+
+    get "/auth/oidc/config", OIDCController, :config
+  end
+
+  # Browser session & OIDC routes
+  scope "/", AlexandriaWeb do
+    pipe_through :browser
+
+    get "/auth/oidc/login", OIDCController, :login
+    get "/auth/oidc/callback", OIDCController, :callback
+    post "/session", SessionController, :create
+    post "/register", SessionController, :register
+    delete "/session", SessionController, :delete
+
+    live_session :authenticated, on_mount: [{AlexandriaWeb.AuthHooks, :require_authenticated_user}] do
+      live "/settings/tokens", TokensLive, :index
+      live "/documents/new", PublishLive, :new
+    end
+
+    live_session :public, on_mount: [{AlexandriaWeb.AuthHooks, :mount_current_user}] do
+      live "/", LibraryLive, :index
+      live "/login", AuthLive, :login
+      live "/register", AuthLive, :register
+      live "/documents/:id", DocumentLive, :show
+      live "/documents/:id/v/:version", DocumentLive, :version
+    end
+  end
+end

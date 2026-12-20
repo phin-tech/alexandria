@@ -1,0 +1,21 @@
+{
+  "provenance": {
+    "agent": "architecture-assistant",
+    "model": "example-model",
+    "harness": "alexandria-demo",
+    "session_ref": "demo-session-01",
+    "notes": "Published as the V1 reference technical proposal."
+  },
+  "context": [
+    {
+      "label": "Cluster baseline",
+      "kind": "constraint",
+      "content": "Production clusters run Kubernetes 1.31 with Cilium CNI and 50 pods per node on average."
+    },
+    {
+      "label": "Migration goal",
+      "kind": "decision",
+      "content": "Reduce mesh memory overhead by at least 60% without relaxing mTLS guarantees."
+    }
+  ]
+}

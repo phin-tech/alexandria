@@ -1,0 +1,599 @@
+defmodule Alexandria.Publishing do
+  @moduledoc """
+  Orchestrates validation, normalization, manifest generation, static HTML
+  rendering, object storage persistence, and immutable version creation.
+  """
+
+  import Ecto.Query
+
+  alias Alexandria.Accounts.User
+  alias Alexandria.Documents.{Document, DocumentAsset, DocumentVersion}
+  alias Alexandria.Renderer
+  alias Alexandria.Repo
+  alias Alexandria.Storage
+  alias Alexandria.XML.Validator
+
+  @max_asset_bytes 10 * 1024 * 1024
+  @allowed_content_types ~w(
+    image/png
+    image/jpeg
+    image/webp
+    image/gif
+    text/plain
+    text/csv
+    text/markdown
+    application/json
+    application/pdf
+  )
+  @allowed_provenance_keys ~w(agent model harness session_ref source_commit notes)
+  @allowed_context_kinds ~w(decision constraint source assumption note)
+
+  def validate_xml(xml), do: Validator.validate(xml)
+
+  @doc """
+  Publishes a brand-new document (creates version 1).
+  """
+  def publish_new(%User{} = user, attrs) when is_map(attrs) do
+    xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
+    visibility = Map.get(attrs, "visibility") || Map.get(attrs, :visibility) || "private"
+    slug = blank_to_nil(Map.get(attrs, "slug") || Map.get(attrs, :slug))
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+    raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+
+    with {:ok, validated} <- Validator.validate(xml),
+         :ok <- validate_visibility(visibility),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context),
+         {:ok, assets} <- normalize_assets(raw_assets) do
+      doc_id = Ecto.UUID.generate()
+      version_id = Ecto.UUID.generate()
+      version_num = 1
+      now = DateTime.utc_now()
+
+      with {:ok, artifacts} <-
+             build_and_store_artifacts(
+               doc_id,
+               version_num,
+               xml,
+               validated,
+               visibility,
+               provenance,
+               context,
+               assets,
+               user,
+               now
+             ) do
+        persist_new_document(doc_id, version_id, user, slug, visibility, validated, artifacts, provenance, context, assets, now)
+      end
+    end
+  end
+
+  @doc """
+  Publishes a new immutable version of an existing document.
+  """
+  def publish_version(%User{} = user, %Document{} = doc, attrs) when is_map(attrs) do
+    if doc.owner_id != user.id do
+      {:error, :forbidden}
+    else
+      xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
+      raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+      raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+      raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+
+      with {:ok, validated} <- Validator.validate(xml),
+           {:ok, provenance} <- normalize_provenance(raw_provenance),
+           {:ok, context} <- normalize_context(raw_context),
+           {:ok, assets} <- normalize_assets(raw_assets) do
+        now = DateTime.utc_now()
+        version_id = Ecto.UUID.generate()
+
+        # Reserve version number atomically using row lock, then build/store artifacts.
+        # Compute next_version cleanly inside transaction? Wait: rendering outside the
+        # DB transaction avoids holding row locks during Node subprocess execution!
+        # We compute candidate version = latest_version + 1, render & store, then verify
+        # inside the locked transaction and return :conflict if another publish raced.
+        version_num = doc.latest_version + 1
+
+        with {:ok, artifacts} <-
+               build_and_store_artifacts(
+                 doc.id,
+                 version_num,
+                 xml,
+                 validated,
+                 doc.visibility,
+                 provenance,
+                 context,
+                 assets,
+                 user,
+                 now
+               ) do
+          persist_new_version(doc, version_id, version_num, user, validated, artifacts, provenance, context, assets, now)
+        end
+      end
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # Artifact building, rendering & object storage
+  # ---------------------------------------------------------------------------
+
+  defp build_and_store_artifacts(doc_id, version_num, xml, validated, visibility, provenance, context, assets, user, now) do
+    ast = validated.ast
+    node_count = validated.node_count
+    content_sha256 = validated.content_sha256
+    summary_text = validated.summary_text
+    meta = ast["meta"] || %{}
+    status = meta["status"] || "published"
+    tags = meta["tags"] || []
+    authors = meta["authors"] || []
+    created_iso = DateTime.to_iso8601(now)
+    asset_base_url = "/api/v1/documents/#{doc_id}/versions/#{version_num}/assets/"
+
+    asset_entries =
+      Enum.map(assets, fn a ->
+        %{
+          "name" => a.name,
+          "content_type" => a.content_type,
+          "byte_size" => a.byte_size,
+          "sha256" => a.sha256,
+          "url" => asset_base_url <> a.name
+        }
+      end)
+
+    base_manifest = %{
+      "manifest_version" => "1.0",
+      "schema_version" => "1.0",
+      "document_id" => doc_id,
+      "version" => version_num,
+      "title" => ast["title"],
+      "subtitle" => ast["subtitle"],
+      "summary" => summary_text,
+      "visibility" => visibility,
+      "tags" => tags,
+      "authors" => authors,
+      "status" => status,
+      "content_sha256" => content_sha256,
+      "rendered_sha256" => nil,
+      "node_count" => node_count,
+      "created_at" => created_iso,
+      "created_by" => user.email,
+      "provenance" => provenance,
+      "context" => context,
+      "assets" => asset_entries
+    }
+
+    with {:ok, rendered_html} <-
+           render_html(ast, base_manifest, asset_base_url: asset_base_url, interactive: false),
+         rendered_sha256 = sha256_hex(rendered_html),
+         manifest = Map.put(base_manifest, "rendered_sha256", rendered_sha256),
+         {:ok, ast_json} <- Jason.encode(ast, pretty: true),
+         {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
+      prefix = "documents/#{doc_id}/v#{version_num}"
+      xml_key = "#{prefix}/source.xml"
+      ast_key = "#{prefix}/ast.json"
+      manifest_key = "#{prefix}/manifest.json"
+      rendered_key = "#{prefix}/rendered.html"
+
+      with :ok <- Storage.put(xml_key, xml, content_type: "application/xml"),
+           :ok <- Storage.put(ast_key, ast_json, content_type: "application/json"),
+           :ok <- Storage.put(manifest_key, manifest_json, content_type: "application/json"),
+           :ok <- Storage.put(rendered_key, rendered_html, content_type: "text/html"),
+           {:ok, stored_assets} <- store_assets(prefix, assets) do
+        {:ok,
+         %{
+           version: version_num,
+           status: status,
+           tags: tags,
+           authors: authors,
+           rendered_sha256: rendered_sha256,
+           xml_key: xml_key,
+           ast_key: ast_key,
+           manifest_key: manifest_key,
+           rendered_key: rendered_key,
+           manifest: manifest,
+           stored_assets: stored_assets
+         }}
+      end
+    end
+  end
+
+  defp render_html(ast, manifest, opts) do
+    case Renderer.render(ast, manifest, opts) do
+      {:ok, html} when is_binary(html) -> {:ok, html}
+      {:error, reason} -> {:error, {:render_failed, reason}}
+    end
+  end
+
+  defp store_assets(prefix, assets) do
+    Enum.reduce_while(assets, {:ok, []}, fn asset, {:ok, acc} ->
+      key = "#{prefix}/assets/#{asset.name}"
+
+      case Storage.put(key, asset.data, content_type: asset.content_type) do
+        :ok ->
+          {:cont, {:ok, [Map.put(asset, :storage_key, key) | acc]}}
+
+        {:error, reason} ->
+          {:halt, {:error, {:storage_failed, reason}}}
+      end
+    end)
+    |> case do
+      {:ok, list} -> {:ok, Enum.reverse(list)}
+      err -> err
+    end
+  end
+
+  defp persist_new_document(doc_id, version_id, user, slug, visibility, validated, artifacts, provenance, context, _assets, now) do
+    ast = validated.ast
+    resolved_slug = slug || generate_unique_slug(ast)
+
+    Repo.transaction(fn ->
+      doc_changeset =
+        Document.create_changeset(%Document{}, %{
+          id: doc_id,
+          slug: resolved_slug,
+          owner_id: user.id,
+          title: ast["title"],
+          subtitle: ast["subtitle"],
+          summary: validated.summary_text,
+          visibility: visibility,
+          tags: artifacts.tags,
+          latest_version: artifacts.version,
+          status: artifacts.status
+        })
+
+      doc =
+        case Repo.insert(doc_changeset) do
+          {:ok, d} -> d
+          {:error, cs} -> Repo.rollback(cs)
+        end
+
+      version =
+        insert_version_and_assets!(doc.id, version_id, user, validated, artifacts, provenance, context, now)
+
+      %{document: doc, version: version, manifest: artifacts.manifest}
+    end)
+  end
+
+  defp generate_unique_slug(ast) do
+    raw_id = ast["id"]
+
+    candidate =
+      cond do
+        is_binary(raw_id) and raw_id != "" and not String.starts_with?(raw_id, "doc-") ->
+          Alexandria.Documents.slugify(raw_id)
+
+        true ->
+          Alexandria.Documents.slugify(ast["title"])
+      end
+
+    case candidate do
+      nil -> nil
+      base -> find_available_slug(base, 1)
+    end
+  end
+
+  defp find_available_slug(base, 1) do
+    if Repo.exists?(from d in Document, where: d.slug == ^base) do
+      find_available_slug(base, 2)
+    else
+      base
+    end
+  end
+
+  defp find_available_slug(base, n) do
+    suffix = "-#{n}"
+    trimmed = base |> String.slice(0, 80 - String.length(suffix)) |> String.trim("-")
+    candidate = trimmed <> suffix
+
+    if Repo.exists?(from d in Document, where: d.slug == ^candidate) do
+      find_available_slug(base, n + 1)
+    else
+      candidate
+    end
+  end
+
+  defp persist_new_version(doc, version_id, version_num, user, validated, artifacts, provenance, context, _assets, now) do
+    ast = validated.ast
+
+    Repo.transaction(fn ->
+      locked =
+        from(d in Document, where: d.id == ^doc.id, lock: "FOR UPDATE")
+        |> Repo.one!()
+
+      if locked.latest_version + 1 != version_num do
+        Repo.rollback(:version_conflict)
+      end
+
+      version =
+        insert_version_and_assets!(locked.id, version_id, user, validated, artifacts, provenance, context, now)
+
+      updated_doc =
+        locked
+        |> Ecto.Changeset.change(%{
+          title: ast["title"],
+          subtitle: ast["subtitle"],
+          summary: validated.summary_text,
+          tags: artifacts.tags,
+          status: artifacts.status,
+          latest_version: version_num
+        })
+        |> Repo.update!()
+
+      %{document: updated_doc, version: version, manifest: artifacts.manifest}
+    end)
+  end
+
+  defp insert_version_and_assets!(doc_id, version_id, user, validated, artifacts, provenance, context, now) do
+    ast = validated.ast
+
+    version_changeset =
+      DocumentVersion.changeset(%DocumentVersion{}, %{
+        id: version_id,
+        document_id: doc_id,
+        version: artifacts.version,
+        title: ast["title"],
+        subtitle: ast["subtitle"],
+        summary: validated.summary_text,
+        status: artifacts.status,
+        tags: artifacts.tags,
+        authors: artifacts.authors,
+        content_sha256: validated.content_sha256,
+        rendered_sha256: artifacts.rendered_sha256,
+        node_count: validated.node_count,
+        xml_key: artifacts.xml_key,
+        ast_key: artifacts.ast_key,
+        manifest_key: artifacts.manifest_key,
+        rendered_key: artifacts.rendered_key,
+        provenance: provenance,
+        context: context,
+        created_by_id: user.id,
+        inserted_at: now
+      })
+
+    version =
+      case Repo.insert(version_changeset) do
+        {:ok, v} -> v
+        {:error, cs} -> Repo.rollback(cs)
+      end
+
+    stored =
+      Enum.map(artifacts.stored_assets, fn a ->
+        %DocumentAsset{}
+        |> DocumentAsset.changeset(%{
+          version_id: version.id,
+          name: a.name,
+          content_type: a.content_type,
+          byte_size: a.byte_size,
+          sha256: a.sha256,
+          storage_key: a.storage_key,
+          inserted_at: now
+        })
+        |> Repo.insert!()
+      end)
+
+    %{version | assets: stored}
+  end
+
+  # ---------------------------------------------------------------------------
+  # Input validation (visibility, provenance, context, assets)
+  # ---------------------------------------------------------------------------
+
+  defp validate_visibility(v) when v in ["private", "shared"], do: :ok
+  defp validate_visibility(_), do: {:error, [%{code: "invalid_visibility", message: ~s(Visibility must be "private" or "shared"), path: "visibility", line: nil}]}
+
+  defp normalize_provenance(nil), do: {:ok, %{}}
+  defp normalize_provenance(""), do: {:ok, %{}}
+
+  defp normalize_provenance(raw) when is_binary(raw) do
+    case Jason.decode(raw) do
+      {:ok, map} when is_map(map) -> normalize_provenance(map)
+      _ -> {:error, [%{code: "invalid_provenance", message: "provenance must be a JSON object", path: "provenance", line: nil}]}
+    end
+  end
+
+  defp normalize_provenance(map) when is_map(map) do
+    Enum.reduce_while(map, {:ok, %{}}, fn {k, v}, {:ok, acc} ->
+      key = to_string(k)
+
+      cond do
+        key not in @allowed_provenance_keys ->
+          {:halt,
+           {:error,
+            [
+              %{
+                code: "invalid_provenance",
+                message: "Unknown provenance field \"#{key}\"",
+                path: "provenance.#{key}",
+                line: nil
+              }
+            ]}}
+
+        not is_binary(v) ->
+          {:halt,
+           {:error,
+            [
+              %{
+                code: "invalid_provenance",
+                message: "Provenance field \"#{key}\" must be a string",
+                path: "provenance.#{key}",
+                line: nil
+              }
+            ]}}
+
+        true ->
+          {:cont, {:ok, Map.put(acc, key, v)}}
+      end
+    end)
+  end
+
+  defp normalize_provenance(_),
+    do: {:error, [%{code: "invalid_provenance", message: "provenance must be an object", path: "provenance", line: nil}]}
+
+  defp normalize_context(nil), do: {:ok, []}
+  defp normalize_context(""), do: {:ok, []}
+
+  defp normalize_context(raw) when is_binary(raw) do
+    case Jason.decode(raw) do
+      {:ok, list} when is_list(list) -> normalize_context(list)
+      _ -> {:error, [%{code: "invalid_context", message: "context must be a JSON array", path: "context", line: nil}]}
+    end
+  end
+
+  defp normalize_context(list) when is_list(list) do
+    list
+    |> Enum.with_index(1)
+    |> Enum.reduce_while({:ok, []}, fn {item, idx}, {:ok, acc} ->
+      case normalize_context_item(item, idx) do
+        {:ok, clean} -> {:cont, {:ok, [clean | acc]}}
+        {:error, err} -> {:halt, {:error, [err]}}
+      end
+    end)
+    |> case do
+      {:ok, items} -> {:ok, Enum.reverse(items)}
+      err -> err
+    end
+  end
+
+  defp normalize_context(_),
+    do: {:error, [%{code: "invalid_context", message: "context must be an array", path: "context", line: nil}]}
+
+  defp normalize_context_item(item, idx) when is_map(item) do
+    str_map = Map.new(item, fn {k, v} -> {to_string(k), v} end)
+    allowed = ~w(label kind content uri)
+    unknown = Map.keys(str_map) -- allowed
+    label = Map.get(str_map, "label")
+    content = Map.get(str_map, "content")
+    kind = Map.get(str_map, "kind")
+    uri = Map.get(str_map, "uri")
+
+    cond do
+      unknown != [] ->
+        {:error, %{code: "invalid_context", message: "Unknown context field #{hd(unknown)}", path: "context[#{idx}]", line: nil}}
+
+      not (is_binary(label) and String.trim(label) != "") ->
+        {:error, %{code: "invalid_context", message: "context item requires non-empty string label", path: "context[#{idx}].label", line: nil}}
+
+      not is_binary(content) ->
+        {:error, %{code: "invalid_context", message: "context item requires string content", path: "context[#{idx}].content", line: nil}}
+
+      not is_nil(kind) and kind not in @allowed_context_kinds ->
+        {:error, %{code: "invalid_context", message: "Invalid context kind \"#{kind}\"", path: "context[#{idx}].kind", line: nil}}
+
+      not is_nil(uri) and not is_binary(uri) ->
+        {:error, %{code: "invalid_context", message: "context uri must be a string", path: "context[#{idx}].uri", line: nil}}
+
+      true ->
+        clean =
+          %{"label" => label, "content" => content}
+          |> maybe_put("kind", kind)
+          |> maybe_put("uri", uri)
+
+        {:ok, clean}
+    end
+  end
+
+  defp normalize_context_item(_, idx),
+    do: {:error, %{code: "invalid_context", message: "context item must be an object", path: "context[#{idx}]", line: nil}}
+
+  defp maybe_put(map, _key, nil), do: map
+  defp maybe_put(map, key, val), do: Map.put(map, key, val)
+
+  defp normalize_assets(nil), do: {:ok, []}
+  defp normalize_assets(%Plug.Upload{} = upload), do: normalize_assets([upload])
+
+  defp normalize_assets(assets) when is_list(assets) do
+    assets
+    |> Enum.reduce_while({:ok, [], MapSet.new()}, fn item, {:ok, acc, seen} ->
+      case extract_asset(item) do
+        {:ok, asset} ->
+          cond do
+            MapSet.member?(seen, asset.name) ->
+              {:halt, {:error, [%{code: "duplicate_asset", message: "Duplicate asset name \"#{asset.name}\"", path: "assets", line: nil}]}}
+
+            true ->
+              {:cont, {:ok, [asset | acc], MapSet.put(seen, asset.name)}}
+          end
+
+        {:error, err} ->
+          {:halt, {:error, [err]}}
+      end
+    end)
+    |> case do
+      {:ok, list, _} -> {:ok, Enum.reverse(list)}
+      err -> err
+    end
+  end
+
+  defp normalize_assets(_),
+    do: {:error, [%{code: "invalid_asset", message: "assets must be a list of uploads", path: "assets", line: nil}]}
+
+  defp extract_asset(%Plug.Upload{path: path, filename: filename, content_type: content_type}) do
+    with {:ok, data} <- File.read(path) do
+      validate_asset_entry(filename, content_type || guess_content_type(filename), data)
+    else
+      _ -> {:error, %{code: "invalid_asset", message: "Failed to read uploaded asset \"#{filename}\"", path: "assets", line: nil}}
+    end
+  end
+
+  defp extract_asset(%{name: name, content_type: content_type, data: data}) when is_binary(data) do
+    validate_asset_entry(name, content_type, data)
+  end
+
+  defp extract_asset(_),
+    do: {:error, %{code: "invalid_asset", message: "Invalid asset upload payload", path: "assets", line: nil}}
+
+  defp validate_asset_entry(name, content_type, data) do
+    clean_name = if is_binary(name), do: String.trim(name), else: ""
+    base_ct = content_type |> to_string() |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+    effective_ct = if base_ct in ["", "application/octet-stream"], do: guess_content_type(clean_name), else: base_ct
+
+    cond do
+      not Validator.safe_asset_path?(clean_name) ->
+        {:error, %{code: "unsafe_asset_path", message: "Unsafe asset filename \"#{clean_name}\"", path: "assets", line: nil}}
+
+      byte_size(data) > @max_asset_bytes ->
+        {:error, %{code: "asset_too_large", message: "Asset \"#{clean_name}\" exceeds 10 MiB limit", path: "assets", line: nil}}
+
+      effective_ct not in @allowed_content_types ->
+        {:error, %{code: "unsupported_asset_type", message: "Asset content type \"#{effective_ct}\" is not allowed", path: "assets", line: nil}}
+
+      true ->
+        {:ok,
+         %{
+           name: clean_name,
+           content_type: effective_ct,
+           byte_size: byte_size(data),
+           sha256: sha256_hex(data),
+           data: data
+         }}
+    end
+  end
+
+  defp guess_content_type(filename) do
+    case filename |> to_string() |> Path.extname() |> String.downcase() do
+      ".png" -> "image/png"
+      ".jpg" -> "image/jpeg"
+      ".jpeg" -> "image/jpeg"
+      ".webp" -> "image/webp"
+      ".gif" -> "image/gif"
+      ".txt" -> "text/plain"
+      ".csv" -> "text/csv"
+      ".md" -> "text/markdown"
+      ".json" -> "application/json"
+      ".pdf" -> "application/pdf"
+      _ -> "application/octet-stream"
+    end
+  end
+
+  defp blank_to_nil(nil), do: nil
+
+  defp blank_to_nil(str) when is_binary(str) do
+    case String.trim(str) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp sha256_hex(bin), do: :crypto.hash(:sha256, bin) |> Base.encode16(case: :lower)
+end

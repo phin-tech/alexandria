@@ -1,0 +1,36 @@
+{
+  "name": "@alexandria/renderer",
+  "version": "0.1.0",
+  "description": "Standalone Svelte 5 SSR document renderer for Alexandria AST v1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/render.js",
+  "exports": {
+    ".": {
+      "import": "./dist/render.js",
+      "types": "./src/index.ts"
+    }
+  },
+  "bin": {
+    "alexandria-render": "./dist/cli.js"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "svelte": "^5.20.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,17 @@
+# Dependencies & builds
+node_modules/
+renderer/dist/
+server/_build/
+server/deps/
+server/priv/static/assets/
+server/priv/uploads/
+server/tmp/
+cli/bin/
+cli/alexandria
+
+# Local env & OS
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log

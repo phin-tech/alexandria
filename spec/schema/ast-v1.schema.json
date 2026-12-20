@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://alexandria.dev/schemas/ast-v1.schema.json",
+  "title": "Alexandria Document AST v1.0",
+  "description": "Contract between the Elixir XML validator/normalizer and the Svelte 5 SSR renderer.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "id", "lang", "title", "sections"],
+  "properties": {
+    "version": { "const": "1.0" },
+    "id": { "type": "string", "minLength": 1 },
+    "lang": { "type": "string" },
+    "title": { "type": "string" },
+    "subtitle": { "type": ["string", "null"] },
+    "summary": { "type": ["array", "null"], "items": { "$ref": "#/$defs/inline" } },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "status": { "type": ["string", "null"] },
+        "created": { "type": ["string", "null"] },
+        "updated": { "type": ["string", "null"] }
+      }
+    },
+    "sections": { "type": "array", "items": { "$ref": "#/$defs/section" } },
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "authors": { "type": ["string", "null"] },
+          "url": { "type": ["string", "null"] },
+          "year": { "type": ["string", "null"] },
+          "note": { "type": ["string", "null"] }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "inline": {
+      "oneOf": [
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "text" }, "text": { "type": "string" } } },
+        { "type": "object", "required": ["type", "children"], "properties": { "type": { "const": "strong" }, "children": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
+        { "type": "object", "required": ["type", "children"], "properties": { "type": { "const": "em" }, "children": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "code" }, "text": { "type": "string" } } },
+        { "type": "object", "required": ["type", "href", "text"], "properties": { "type": { "const": "link" }, "href": { "type": "string" }, "title": { "type": ["string", "null"] }, "text": { "type": "string" } } },
+        { "type": "object", "required": ["type", "ref", "text"], "properties": { "type": { "const": "cite" }, "ref": { "type": "string" }, "text": { "type": "string" } } },
+        { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "term" }, "ref": { "type": ["string", "null"] }, "text": { "type": "string" } } }
+      ]
+    },
+    "section": {
+      "type": "object",
+      "required": ["type", "id", "heading", "children"],
+      "properties": {
+        "type": { "const": "section" },
+        "id": { "type": "string" },
+        "heading": { "type": "string" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/block" } }
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["type", "id"],
+      "properties": {
+        "type": {
+          "enum": ["paragraph", "list", "comparison", "code", "figure", "table", "chart", "callout", "definition", "quote", "section"]
+        },
+        "id": { "type": "string" }
+      }
+    }
+  }
+}

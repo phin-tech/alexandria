@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           elementFormDefault="qualified"
+           attributeFormDefault="unqualified">
+
+  <!-- Root element -->
+  <xs:element name="document">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="title" type="xs:string"/>
+        <xs:element name="subtitle" type="xs:string" minOccurs="0"/>
+        <xs:element name="summary" type="inlineContent" minOccurs="0"/>
+        <xs:element name="meta" type="metaType" minOccurs="0"/>
+        <xs:element name="section" type="sectionType" minOccurs="1" maxOccurs="unbounded"/>
+        <xs:element name="references" type="referencesType" minOccurs="0"/>
+      </xs:sequence>
+      <xs:attribute name="version" type="xs:string" use="required" fixed="1.0"/>
+      <xs:attribute name="id" type="xs:ID" use="optional"/>
+      <xs:attribute name="lang" type="xs:language" use="optional" default="en"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- Optional inline metadata -->
+  <xs:complexType name="metaType">
+    <xs:sequence>
+      <xs:element name="author" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="tag" type="xs:string" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="status" minOccurs="0">
+        <xs:simpleType>
+          <xs:restriction base="xs:string">
+            <xs:enumeration value="draft"/>
+            <xs:enumeration value="review"/>
+            <xs:enumeration value="published"/>
+            <xs:enumeration value="archived"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+      <xs:element name="created" type="xs:dateTime" minOccurs="0"/>
+      <xs:element name="updated" type="xs:dateTime" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- Section (nestable) -->
+  <xs:complexType name="sectionType">
+    <xs:sequence>
+      <xs:element name="heading" type="xs:string"/>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:element name="paragraph" type="inlineContent"/>
+        <xs:element name="list" type="listType"/>
+        <xs:element name="comparison" type="comparisonType"/>
+        <xs:element name="code" type="codeType"/>
+        <xs:element name="figure" type="figureType"/>
+        <xs:element name="table" type="tableType"/>
+        <xs:element name="chart" type="chartType"/>
+        <xs:element name="callout" type="calloutType"/>
+        <xs:element name="definition" type="definitionType"/>
+        <xs:element name="quote" type="quoteType"/>
+        <xs:element name="section" type="sectionType"/>
+      </xs:choice>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <!-- Mixed inline content -->
+  <xs:complexType name="inlineContent" mixed="true">
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="strong" type="inlineContent"/>
+      <xs:element name="em" type="inlineContent"/>
+      <xs:element name="inline-code" type="xs:string"/>
+      <xs:element name="link" type="linkType"/>
+      <xs:element name="cite" type="citeType"/>
+      <xs:element name="term" type="termType"/>
+    </xs:choice>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="linkType" mixed="true">
+    <xs:attribute name="href" type="xs:string" use="required"/>
+    <xs:attribute name="title" type="xs:string" use="optional"/>
+  </xs:complexType>
+
+  <xs:complexType name="citeType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="ref" type="xs:string" use="required"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:complexType name="termType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="ref" type="xs:string" use="optional"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- Lists -->
+  <xs:complexType name="listType">
+    <xs:sequence>
+      <xs:element name="item" type="inlineContent" minOccurs="1" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+    <xs:attribute name="ordered" type="xs:boolean" use="optional" default="false"/>
+  </xs:complexType>
+
+  <!-- Paired plain-English and technical explanation -->
+  <xs:complexType name="comparisonType">
+    <xs:sequence>
+      <xs:element name="plain" type="inlineContent"/>
+      <xs:element name="technical" type="inlineContent"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+    <xs:attribute name="label" type="xs:string" use="optional"/>
+  </xs:complexType>
+
+  <!-- Code block -->
+  <xs:complexType name="codeType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="id" type="xs:ID" use="optional"/>
+        <xs:attribute name="language" type="xs:string" use="optional"/>
+        <xs:attribute name="filename" type="xs:string" use="optional"/>
+        <xs:attribute name="caption" type="xs:string" use="optional"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- Figure (asset reference or inline diagram source like mermaid/svg text? No raw SVG/HTML execution) -->
+  <xs:complexType name="figureType">
+    <xs:all>
+      <xs:element name="caption" type="inlineContent" minOccurs="0"/>
+      <xs:element name="diagram" type="diagramType" minOccurs="0"/>
+    </xs:all>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+    <xs:attribute name="src" type="xs:string" use="optional"/>
+    <xs:attribute name="alt" type="xs:string" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="diagramType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="format" use="required">
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="ascii"/>
+              <xs:enumeration value="mermaid"/>
+              <xs:enumeration value="dot"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- Table -->
+  <xs:complexType name="tableType">
+    <xs:sequence>
+      <xs:element name="caption" type="xs:string" minOccurs="0"/>
+      <xs:element name="columns">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="column" minOccurs="1" maxOccurs="unbounded">
+              <xs:complexType>
+                <xs:simpleContent>
+                  <xs:extension base="xs:string">
+                    <xs:attribute name="align" use="optional" default="left">
+                      <xs:simpleType>
+                        <xs:restriction base="xs:string">
+                          <xs:enumeration value="left"/>
+                          <xs:enumeration value="center"/>
+                          <xs:enumeration value="right"/>
+                        </xs:restriction>
+                      </xs:simpleType>
+                    </xs:attribute>
+                  </xs:extension>
+                </xs:simpleContent>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="row" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cell" type="inlineContent" minOccurs="1" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <!-- Chart (declarative data rendered safely via SVG components) -->
+  <xs:complexType name="chartType">
+    <xs:sequence>
+      <xs:element name="title" type="xs:string" minOccurs="0"/>
+      <xs:element name="caption" type="xs:string" minOccurs="0"/>
+      <xs:element name="series" minOccurs="1" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="point" minOccurs="1" maxOccurs="unbounded">
+              <xs:complexType>
+                <xs:attribute name="label" type="xs:string" use="required"/>
+                <xs:attribute name="value" type="xs:double" use="required"/>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+    <xs:attribute name="type" use="required">
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="bar"/>
+          <xs:enumeration value="line"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+    <xs:attribute name="unit" type="xs:string" use="optional"/>
+  </xs:complexType>
+
+  <!-- Callout -->
+  <xs:complexType name="calloutType">
+    <xs:sequence>
+      <xs:element name="title" type="xs:string" minOccurs="0"/>
+      <xs:element name="paragraph" type="inlineContent" minOccurs="1" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+    <xs:attribute name="kind" use="required">
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:enumeration value="note"/>
+          <xs:enumeration value="tip"/>
+          <xs:enumeration value="warning"/>
+          <xs:enumeration value="caution"/>
+          <xs:enumeration value="important"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:attribute>
+  </xs:complexType>
+
+  <!-- Definition -->
+  <xs:complexType name="definitionType">
+    <xs:sequence>
+      <xs:element name="term" type="xs:string"/>
+      <xs:element name="meaning" type="inlineContent"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <!-- Quote -->
+  <xs:complexType name="quoteType">
+    <xs:sequence>
+      <xs:element name="paragraph" type="inlineContent" minOccurs="1" maxOccurs="unbounded"/>
+      <xs:element name="attribution" type="xs:string" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <!-- References / bibliography -->
+  <xs:complexType name="referencesType">
+    <xs:sequence>
+      <xs:element name="reference" minOccurs="1" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="title" type="xs:string"/>
+            <xs:element name="authors" type="xs:string" minOccurs="0"/>
+            <xs:element name="url" type="xs:string" minOccurs="0"/>
+            <xs:element name="year" type="xs:string" minOccurs="0"/>
+            <xs:element name="note" type="xs:string" minOccurs="0"/>
+          </xs:sequence>
+          <xs:attribute name="id" type="xs:ID" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+</xs:schema>

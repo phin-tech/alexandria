@@ -1312,6 +1312,25 @@
   border-color: var(--accent);
 }
 
+.ax-term-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.35rem 0.5rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  margin-top: 0.35rem;
+}
+
+.ax-term-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .ax-kind-select {
   font-family: inherit;
   font-size: 0.72rem;

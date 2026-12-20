@@ -92,6 +92,7 @@
   // Comment composer state
   let composerAnchor: CapturedAnchor | null = $state(null);
   let composerKind: 'comment' | 'revision' | 'definition' = $state('comment');
+  let composerTerm = $state('');
   let composerBody = $state('');
   let composerSubmitting = $state(false);
   let composerTop: number | null = $state(null);
@@ -381,6 +382,7 @@
     composerAnchor = captureAnchorFromSelection(editor, ydoc);
     composerTop = desiredTop;
     composerKind = 'comment';
+    composerTerm = composerAnchor.anchor_quote.trim().slice(0, 120);
     composerBody = '';
     activeAnnotationId = null;
     pushAnnotationsToPlugin();
@@ -401,6 +403,7 @@
       const created = await config.onCreateAnnotation({
         node_id: composerAnchor.node_id,
         kind: composerKind,
+        term: composerKind === 'definition' ? composerTerm.trim() : null,
         body: composerBody.trim(),
         anchor_quote: composerAnchor.anchor_quote,
         prefix: composerAnchor.prefix,
@@ -416,8 +419,9 @@
       }
       composerAnchor = null;
       composerTop = null;
+      composerTerm = '';
       composerBody = '';
-      showToast('Comment added');
+      showToast(composerKind === 'definition' ? 'Definition proposed' : composerKind === 'revision' ? 'Revision proposed' : 'Comment added');
       scheduleLayoutCards();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create comment', { error: true });
@@ -981,10 +985,19 @@
             {#if composerAnchor.anchor_quote}
               <blockquote class="ax-comment-quote">“{composerAnchor.anchor_quote}”</blockquote>
             {/if}
+            {#if composerKind === 'definition'}
+              <input
+                type="text"
+                class="ax-term-input"
+                placeholder="Term to define…"
+                bind:value={composerTerm}
+                aria-label="Definition term"
+              />
+            {/if}
             <textarea
               bind:this={composerTextareaEl}
               class="ax-composer-textarea"
-              placeholder="Write feedback or a suggested edit…"
+              placeholder={composerKind === 'definition' ? 'Write the definition…' : 'Write feedback or a suggested edit…'}
               bind:value={composerBody}
               aria-label="Comment text"
             ></textarea>
@@ -992,10 +1005,16 @@
               <button
                 type="button"
                 class="ax-mini-btn is-primary"
-                disabled={composerSubmitting || !composerBody.trim()}
+                disabled={composerSubmitting || !composerBody.trim() || (composerKind === 'definition' && !composerTerm.trim())}
                 onclick={submitComposer}
               >
-                {composerSubmitting ? 'Posting…' : 'Comment'}
+                {composerSubmitting
+                  ? 'Posting…'
+                  : composerKind === 'definition'
+                    ? 'Propose definition'
+                    : composerKind === 'revision'
+                      ? 'Propose revision'
+                      : 'Comment'}
               </button>
               <button
                 type="button"
@@ -1003,6 +1022,7 @@
                 onclick={() => {
                   composerAnchor = null;
                   composerTop = null;
+                  composerTerm = '';
                   composerBody = '';
                 }}
               >

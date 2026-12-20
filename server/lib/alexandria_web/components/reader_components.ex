@@ -194,6 +194,7 @@ defmodule AlexandriaWeb.ReaderComponents do
   attr :active_node, :string, default: nil
   attr :composer_node, :string, default: nil
   attr :composer_kind, :string, default: "comment"
+  attr :composer_quote, :string, default: nil
   attr :revising_id, :string, default: nil
   attr :replying_id, :string, default: nil
   attr :can_comment, :boolean, default: false
@@ -263,6 +264,7 @@ defmodule AlexandriaWeb.ReaderComponents do
           active_node={@active_node}
           composer_node={@composer_node}
           composer_kind={@composer_kind}
+          composer_quote={@composer_quote}
           revising_id={@revising_id}
           replying_id={@replying_id}
           can_comment={@can_comment}
@@ -335,6 +337,7 @@ defmodule AlexandriaWeb.ReaderComponents do
   attr :active_node, :string, default: nil
   attr :composer_node, :string, default: nil
   attr :composer_kind, :string, default: "comment"
+  attr :composer_quote, :string, default: nil
   attr :revising_id, :string, default: nil
   attr :replying_id, :string, default: nil
   attr :can_comment, :boolean, default: false
@@ -353,6 +356,7 @@ defmodule AlexandriaWeb.ReaderComponents do
         active_node={@active_node}
         composer_node={@composer_node}
         composer_kind={@composer_kind}
+        composer_quote={@composer_quote}
         revising_id={@revising_id}
         replying_id={@replying_id}
         can_comment={@can_comment}
@@ -375,6 +379,7 @@ defmodule AlexandriaWeb.ReaderComponents do
             active_node={@active_node}
             composer_node={@composer_node}
             composer_kind={@composer_kind}
+            composer_quote={@composer_quote}
             revising_id={@revising_id}
             replying_id={@replying_id}
             can_comment={@can_comment}
@@ -388,6 +393,7 @@ defmodule AlexandriaWeb.ReaderComponents do
             active_node={@active_node}
             composer_node={@composer_node}
             composer_kind={@composer_kind}
+            composer_quote={@composer_quote}
             revising_id={@revising_id}
             replying_id={@replying_id}
             can_comment={@can_comment}
@@ -429,6 +435,7 @@ defmodule AlexandriaWeb.ReaderComponents do
   attr :active_node, :string, default: nil
   attr :composer_node, :string, default: nil
   attr :composer_kind, :string, default: "comment"
+  attr :composer_quote, :string, default: nil
   attr :revising_id, :string, default: nil
   attr :replying_id, :string, default: nil
   attr :can_comment, :boolean, default: false
@@ -508,6 +515,10 @@ defmodule AlexandriaWeb.ReaderComponents do
 
           <form :if={@show_composer} phx-submit="create_annotation" class="r-composer">
             <input type="hidden" name="node_id" value={@node_id} />
+            <input :if={@composer_quote} type="hidden" name="anchor_quote" value={@composer_quote} />
+            <blockquote :if={@composer_quote} class="r-thread-quote">
+              <%= @composer_quote %>
+            </blockquote>
             <div class="r-composer-row">
               <select name="kind" phx-change="change_composer_kind" class="r-input r-input-sm">
                 <option value="comment" selected={@composer_kind == "comment"}>Comment</option>

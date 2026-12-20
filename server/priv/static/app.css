@@ -1926,3 +1926,26 @@ a:hover {
   grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
   gap: 1.25rem;
 }
+
+.r-selection-btn {
+  position: absolute;
+  transform: translateX(-50%);
+  z-index: 120;
+  padding: 0.35rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--surface);
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.r-selection-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}

@@ -60,6 +60,7 @@ defmodule AlexandriaWeb.DocumentLive do
            |> assign(:active_node, nil)
            |> assign(:composer_node, nil)
            |> assign(:composer_kind, "comment")
+           |> assign(:composer_quote, nil)
            |> assign(:revising_id, nil)
            |> assign(:replying_id, nil)
            |> assign_annotations(doc, ast)}
@@ -132,6 +133,25 @@ defmodule AlexandriaWeb.DocumentLive do
        |> assign(:active_node, node_id)
        |> assign(:composer_node, node_id)
        |> assign(:composer_kind, "comment")
+       |> assign(:composer_quote, nil)
+       |> assign(:revising_id, nil)
+       |> assign(:replying_id, nil)}
+    else
+      {:noreply, put_flash(socket, :error, "Sign in with commenter role or higher to annotate.")}
+    end
+  end
+
+  @impl true
+  def handle_event("open_selection_composer", %{"node_id" => node_id, "quote" => quote_text}, socket) do
+    if socket.assigns.can_comment do
+      clean_quote = quote_text |> to_string() |> String.trim() |> String.slice(0, 1000)
+
+      {:noreply,
+       socket
+       |> assign(:active_node, node_id)
+       |> assign(:composer_node, node_id)
+       |> assign(:composer_kind, "comment")
+       |> assign(:composer_quote, if(clean_quote == "", do: nil, else: clean_quote))
        |> assign(:revising_id, nil)
        |> assign(:replying_id, nil)}
     else
@@ -146,7 +166,7 @@ defmodule AlexandriaWeb.DocumentLive do
 
   @impl true
   def handle_event("close_composer", _params, socket) do
-    {:noreply, assign(socket, :composer_node, nil)}
+    {:noreply, socket |> assign(:composer_node, nil) |> assign(:composer_quote, nil)}
   end
 
   @impl true
@@ -155,6 +175,7 @@ defmodule AlexandriaWeb.DocumentLive do
      socket
      |> assign(:active_node, nil)
      |> assign(:composer_node, nil)
+     |> assign(:composer_quote, nil)
      |> assign(:revising_id, nil)
      |> assign(:replying_id, nil)}
   end
@@ -185,6 +206,7 @@ defmodule AlexandriaWeb.DocumentLive do
 
     attrs = %{
       "node_id" => params["node_id"],
+      "anchor_quote" => params["anchor_quote"],
       "kind" => params["kind"] || "comment",
       "term" => params["term"],
       "title" => params["title"],
@@ -197,6 +219,7 @@ defmodule AlexandriaWeb.DocumentLive do
         {:noreply,
          socket
          |> assign(:composer_node, nil)
+         |> assign(:composer_quote, nil)
          |> assign(:active_node, ann.node_id)
          |> assign_annotations(doc, socket.assigns.ast)
          |> put_flash(:info, "Added #{ann.kind}.")}
@@ -383,7 +406,12 @@ defmodule AlexandriaWeb.DocumentLive do
       </div>
     </nav>
 
-    <div class="r-canvas">
+    <div
+      class="r-canvas"
+      id="reader-canvas"
+      phx-hook="SelectionAnnotate"
+      data-can-comment={to_string(@can_comment)}
+    >
       <.reader_document
         ast={@ast}
         pub_id={@pub_id}
@@ -394,6 +422,7 @@ defmodule AlexandriaWeb.DocumentLive do
         active_node={@active_node}
         composer_node={@composer_node}
         composer_kind={@composer_kind}
+        composer_quote={@composer_quote}
         revising_id={@revising_id}
         replying_id={@replying_id}
         can_comment={@can_comment}

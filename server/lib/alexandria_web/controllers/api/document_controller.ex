@@ -297,7 +297,7 @@ defmodule AlexandriaWeb.API.DocumentController do
         conn
         |> put_resp_header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
         |> put_resp_header("x-content-type-options", "nosniff")
-        |> put_resp_header("cache-control", "private, max-age=3600")
+        |> put_resp_header("cache-control", "no-cache")
         |> put_resp_header("content-type", "image/svg+xml; charset=utf-8")
         |> send_resp(:ok, svg)
       else

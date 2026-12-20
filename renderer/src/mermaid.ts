@@ -260,13 +260,13 @@ export function renderMermaidStandalone(source: string): string | null {
   let rawSvg: string;
   try {
     rawSvg = renderMermaidSVG(source, {
-      bg: '#ffffff',
-      fg: '#1c1917',
-      line: '#78716c',
-      accent: '#1d4ed8',
-      muted: '#6f6861',
-      surface: '#f3f1ec',
-      border: '#d6d1c7',
+      bg: 'var(--m-bg, #faf9f6)',
+      fg: 'var(--m-fg, #1c1917)',
+      line: 'var(--m-line, #8c847a)',
+      accent: 'var(--m-accent, #1d4ed8)',
+      muted: 'var(--m-muted, #6f6861)',
+      surface: 'var(--m-surface, #f3f1ec)',
+      border: 'var(--m-border, #cfc9bc)',
       font: 'Inter',
       transparent: true,
     });
@@ -274,5 +274,14 @@ export function renderMermaidStandalone(source: string): string | null {
     return null;
   }
 
-  return sanitizeMermaidSvg(rawSvg, { scopeToContainer: false });
+  const sanitized = sanitizeMermaidSvg(rawSvg, { scopeToContainer: false });
+  if (!sanitized) return null;
+
+  // Inject dark-mode custom property overrides right inside the SVG so external
+  // `<img src="...svg">` embeds seamlessly match dark mode with zero JS.
+  const themeCss =
+    ':root, svg { --m-bg: #faf9f6; --m-fg: #1c1917; --m-line: #8c847a; --m-accent: #1d4ed8; --m-muted: #6f6861; --m-surface: #f3f1ec; --m-border: #cfc9bc; }\n' +
+    '@media (prefers-color-scheme: dark) { :root, svg { --m-bg: #1d1b19; --m-fg: #eceae4; --m-line: #78716c; --m-accent: #7aa2ff; --m-muted: #9a938a; --m-surface: #25221f; --m-border: #49433c; } }\n';
+
+  return sanitized.replace('<style>', `<style>\n${themeCss}`);
 }

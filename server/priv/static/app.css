@@ -2030,7 +2030,7 @@ a:hover {
   }
 
   .reader-shell .r-mermaid-wrap {
-    background: #ffffff;
+    background: var(--surface);
   }
 }
 

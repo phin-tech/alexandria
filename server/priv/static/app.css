@@ -2177,3 +2177,189 @@ a:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
 }
+
+/* ==========================================================================
+   V3 Collaborative Grove CRDT Editor
+   ========================================================================== */
+
+.ed-canvas {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 1.75rem 1.5rem 4rem;
+}
+
+.ed-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.ed-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.ed-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+}
+
+.ed-title-input {
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.ed-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.ed-valid-pill {
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+}
+
+.ed-valid-ok { background: var(--ok-bg); color: var(--ok-ink); border: 1px solid var(--ok-border); }
+.ed-valid-err { background: var(--err-bg); color: var(--err-ink); border: 1px solid var(--err-border); }
+
+.ed-presence {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ed-presence-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.74rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--rule);
+  color: var(--ink-secondary);
+}
+
+.ed-presence-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #22c55e;
+}
+
+.ed-errors {
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  background: var(--err-bg);
+  border: 1px solid var(--err-border);
+  color: var(--err-ink);
+  font-size: 0.84rem;
+}
+
+.ed-errors ul {
+  margin: 0.35rem 0 0;
+  padding-left: 1.25rem;
+}
+
+.ed-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.ed-block {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 0.7rem 0.95rem;
+}
+
+.ed-block-section {
+  border-left: 3px solid var(--accent);
+  background: var(--surface-subtle);
+}
+
+.ed-depth-1 { margin-left: 1.25rem; }
+.ed-depth-2 { margin-left: 2.5rem; }
+.ed-depth-3 { margin-left: 3.5rem; }
+
+.ed-block-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.ed-type-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 0.08rem 0.4rem;
+  border-radius: 4px;
+  background: var(--surface-subtle);
+  color: var(--ink-secondary);
+}
+
+.ed-type-section { background: var(--accent-soft); color: var(--accent); }
+.ed-type-definition { background: var(--tech-bg); color: var(--tech-accent); }
+.ed-type-callout { background: var(--warn-bg); color: var(--warn-ink); }
+.ed-type-figure { background: var(--plain-bg); color: var(--plain-accent); }
+
+.ed-id {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.ed-block-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.ed-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.ed-icon-btn:hover { color: var(--ink); border-color: var(--ink-muted); }
+.ed-icon-del:hover { color: var(--err-ink); border-color: var(--err-border); background: var(--err-bg); }
+
+.ed-preview {
+  font-size: 0.92rem;
+  color: var(--ink);
+  white-space: pre-wrap;
+  cursor: text;
+  line-height: 1.5;
+}
+
+.ed-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ed-textarea {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+}

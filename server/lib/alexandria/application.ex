@@ -8,6 +8,9 @@ defmodule Alexandria.Application do
     children = [
       Alexandria.Repo,
       {Phoenix.PubSub, name: Alexandria.PubSub},
+      AlexandriaWeb.Presence,
+      {Registry, keys: :unique, name: Alexandria.Collaboration.RoomRegistry},
+      {DynamicSupervisor, strategy: :one_for_one, name: Alexandria.Collaboration.RoomSupervisor},
       {Alexandria.MCPServer, transport: {:streamable_http, start: true}},
       AlexandriaWeb.Endpoint
     ]

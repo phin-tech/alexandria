@@ -53,6 +53,7 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/diagrams/:node_id", DocumentController, :diagram
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
     get "/documents/:id/annotations", AnnotationController, :index
+    get "/documents/:id/draft", DraftController, :show
   end
 
   # Authenticated API v1 reads (session cookie or bearer token)
@@ -77,6 +78,8 @@ defmodule AlexandriaWeb.Router do
     patch "/documents/:id/annotations/:annotation_id", AnnotationController, :update
     delete "/documents/:id/annotations/:annotation_id", AnnotationController, :delete
     post "/documents/:id/incorporate", AnnotationController, :incorporate
+    post "/documents/:id/draft/ops", DraftController, :apply_op
+    post "/documents/:id/draft/publish", DraftController, :publish
   end
 
   # Public OIDC config endpoint
@@ -106,6 +109,7 @@ defmodule AlexandriaWeb.Router do
       live "/login", AuthLive, :login
       live "/register", AuthLive, :register
       live "/documents/:id", DocumentLive, :show
+      live "/documents/:id/edit", DocumentEditLive, :edit
       live "/documents/:id/manage", DocumentManageLive, :manage
       live "/documents/:id/v/:version", DocumentLive, :version
       live "/documents/:id/v/:version/manage", DocumentManageLive, :version_manage

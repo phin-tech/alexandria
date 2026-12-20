@@ -645,4 +645,138 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 13. alexandria_get_draft
+  # ---------------------------------------------------------------------------
+  defmodule GetDraft do
+    @moduledoc "Retrieve the collaborative Grove CRDT working draft (outline, validation status, revision, live presence)."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_get_draft"
+
+    alias Alexandria.Collaboration
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_readable_doc(frame, doc_id, fn doc ->
+          case Collaboration.get_draft(Tools.current_user(frame), doc) do
+            {:ok, draft} -> Tools.ok(Tools.wrap_untrusted(%{"draft" => draft}))
+            {:error, reason} -> Tools.err(%{"error" => inspect(reason)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 14. alexandria_apply_draft_op
+  # ---------------------------------------------------------------------------
+  defmodule ApplyDraftOp do
+    @moduledoc "Apply a collaborative Grove CRDT operation (update_text, update_props, insert_block, move_node, delete_node, undo, redo). Requires bearer auth and author or editor role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_apply_draft_op"
+
+    alias Alexandria.Collaboration
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :op, {:enum, ["update_text", "update_props", "insert_block", "move_node", "delete_node", "undo", "redo"]}, required: true
+      field :node_id, :string, description: "Target node ID (or optional explicit ID for insert_block)"
+      field :parent_id, :string, description: "Parent section ID for insert_block or move_node"
+      field :block_type, :string, description: "Block type for insert_block (paragraph, section, code, callout, definition, quote, figure, comparison, list)"
+      field :text, :string, description: "Text content for update_text or insert_block"
+      field :direction, {:enum, ["up", "down"]}, description: "Sibling move direction for move_node"
+      field :props, :map, description: "Additional node attributes for update_props or insert_block"
+      field :agent, :string, description: "Optional agent name for operation audit trail"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :edit, fn user, doc, _role ->
+          op = %{
+            "op" => Tools.get_arg(params, :op),
+            "node_id" => Tools.get_arg(params, :node_id),
+            "parent_id" => Tools.get_arg(params, :parent_id),
+            "block_type" => Tools.get_arg(params, :block_type),
+            "text" => Tools.get_arg(params, :text),
+            "direction" => Tools.get_arg(params, :direction),
+            "props" => Tools.get_arg(params, :props)
+          }
+
+          meta =
+            case Tools.get_arg(params, :agent) do
+              a when is_binary(a) and a != "" -> %{agent: a, actor: a}
+              _ -> %{agent: "mcp-agent"}
+            end
+
+          case Collaboration.apply_op(user, doc, op, meta) do
+            {:ok, draft} -> Tools.ok(%{"draft" => draft})
+            {:error, reason} -> Tools.err(%{"error" => to_string(reason)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 15. alexandria_publish_draft
+  # ---------------------------------------------------------------------------
+  defmodule PublishDraft do
+    @moduledoc "Validate the converged Grove CRDT working draft and publish immutable version N+1. Requires bearer auth and author or editor role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_publish_draft"
+
+    alias Alexandria.Collaboration
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :provenance, :map, description: "Optional provenance metadata"
+      field :context, {:list, :map}, description: "Optional explicitly selected context snippets"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :edit, fn user, doc, role ->
+          opts = %{
+            "provenance" => Tools.get_arg(params, :provenance),
+            "context" => Tools.get_arg(params, :context)
+          }
+
+          case Collaboration.publish_draft(user, doc, opts) do
+            {:ok, %{document: updated_doc, version: version, manifest: manifest}} ->
+              Tools.ok(%{
+                "document" => Presenters.document(updated_doc, role),
+                "version" => Presenters.version(version),
+                "manifest" => manifest
+              })
+
+            {:error, {:validation_failed, errors}} ->
+              Tools.err(%{"error" => "validation_failed", "errors" => errors})
+
+            other ->
+              Tools.handle_publish_result(other)
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
 end

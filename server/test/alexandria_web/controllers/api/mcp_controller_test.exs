@@ -79,7 +79,10 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_list_annotations",
                  "alexandria_create_annotation",
                  "alexandria_review_annotation",
-                 "alexandria_incorporate_proposals"
+                 "alexandria_incorporate_proposals",
+                 "alexandria_get_draft",
+                 "alexandria_apply_draft_op",
+                 "alexandria_publish_draft"
                ])
 
       # 5. tools/call alexandria_validate succeeds on example XML

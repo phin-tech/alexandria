@@ -129,7 +129,15 @@ XML is the portable serialization format, not necessarily the internal collabora
 
 The renderer consumes validated document snapshots. CRDT convergence does not guarantee schema validity, so publication requires validation and explicit handling of invalid merged states.
 
-The CRDT implementation remains open. Evaluate Yjs/yrs, Loro, and Grove (a potential BEAM-native candidate) against concurrent text edits, component insertion, section moves during edits, annotation stability, persistence, undo/redo, and browser/server integration. Verify library capabilities and maturity before selection. There is no requirement to keep the collaboration engine entirely on the BEAM.
+The CRDT implementation selected for V3 is **`grove` `0.2.0`** (pure Elixir, built for Elixir `1.20` / OTP `29`), chosen after evaluating `grove`, `y_ex` (`yrs`/Yjs), and Loro:
+
+| Candidate | Tree & Move Ops | Text / Rich Text | Undo/Redo | Runtime / Integration | Decision |
+|---|---|---|---|---|---|
+| **`grove` `0.2.0`** | First-class moveable Tree CRDT (Kleppmann cycle-free moves, Eg-walker) | Per-node text attributes (no inline rich-text CRDT yet) | Built-in local undo/redo | Pure Elixir, zero NIFs, native Phoenix LiveView/PubSub/Presence | **Selected for V3** — matches Alexandria's AST/section tree and BEAM stack |
+| `y_ex` `0.15.0` (Yjs/`yrs`) | Maps/arrays only (no native tree move) | Production-hardened rich text (`Y.Text` deltas) | Mature `Y.UndoManager` | Rustler NIF (`rustler_precompiled`) | Keep as fallback if inline character-level rich text is later required |
+| Loro | First-class moveable tree + fractional indexing | Rich text + tree | Built-in `UndoManager` | Rust/WASM (no mature Elixir binding) | Strong option if browser-local offline editing becomes a priority |
+
+Note: `grove 0.2.0` does not yet ship a public node-delete/tombstone-GC primitive; Alexandria models collaborative deletion as a soft `deleted: true` attribute filtered during AST/XML projection (and cleanly reversible via `Grove.Tree.undo/1`). Converged working drafts are always validated against the v1.0 XML schema before publishing a new immutable snapshot.
 
 ## Authentication and identity
 

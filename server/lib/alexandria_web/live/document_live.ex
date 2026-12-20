@@ -390,6 +390,9 @@ defmodule AlexandriaWeb.DocumentLive do
           <span :if={@open_count > 0} class="r-open-pill" title="Open annotations">
             <%= @open_count %> open
           </span>
+          <a :if={@can_edit} href={~p"/documents/#{@pub_id}/edit"} class="btn btn-sm">
+            Edit
+          </a>
           <a href={~p"/documents/#{@pub_id}/manage"} class="btn btn-sm">
             Manage →
           </a>

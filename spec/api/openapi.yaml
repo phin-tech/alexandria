@@ -358,6 +358,52 @@ paths:
       responses:
         "201": { description: New immutable version published with accepted proposals incorporated }
         "422": { description: No eligible accepted/revised proposals or validation failed }
+  /api/v1/documents/{id}/draft:
+    get:
+      summary: Get the collaborative Grove CRDT working draft (tree AST, validation status, revision, active presence)
+      responses:
+        "200": { description: Collaborative working draft state (untrusted data) }
+  /api/v1/documents/{id}/draft/ops:
+    post:
+      summary: Apply a collaborative CRDT operation to the working draft (author or editor)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [op]
+              properties:
+                op:
+                  type: string
+                  enum: [update_text, update_props, insert_block, move_node, delete_node, undo, redo]
+                node_id: { type: string }
+                parent_id: { type: string }
+                block_type: { type: string }
+                text: { type: string }
+                props: { type: object }
+                position: { type: integer }
+                meta: { type: object }
+      responses:
+        "200": { description: Updated working draft state and validation result }
+        "422": { description: Invalid operation or cycle/anchor error }
+  /api/v1/documents/{id}/draft/publish:
+    post:
+      summary: Validate the converged working draft and publish a new immutable version (author or editor)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                provenance: { type: object }
+                context: { type: array, items: { type: object } }
+      responses:
+        "201": { description: New immutable version published from working draft }
+        "422": { description: Converged draft failed XML schema validation (errors returned) }
 components:
   securitySchemes:
     bearerAuth:

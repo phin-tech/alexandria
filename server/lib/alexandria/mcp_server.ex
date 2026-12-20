@@ -27,6 +27,9 @@ defmodule Alexandria.MCPServer do
   component Tools.CreateAnnotation, name: "alexandria_create_annotation"
   component Tools.ReviewAnnotation, name: "alexandria_review_annotation"
   component Tools.IncorporateProposals, name: "alexandria_incorporate_proposals"
+  component Tools.GetDraft, name: "alexandria_get_draft"
+  component Tools.ApplyDraftOp, name: "alexandria_apply_draft_op"
+  component Tools.PublishDraft, name: "alexandria_publish_draft"
 
   @impl true
   def init(_client_info, frame) do

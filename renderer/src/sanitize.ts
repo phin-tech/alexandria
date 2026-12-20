@@ -6,6 +6,7 @@ import type {
   DocumentAST,
   Inline,
   Manifest,
+  ReaderAnnotation,
   ReaderHeaderOptions,
   RenderInput,
   RenderOptions,
@@ -806,6 +807,43 @@ function normalizeReaderHeader(value: unknown, path: string): ReaderHeaderOption
   };
 }
 
+function normalizeReaderAnnotations(value: unknown, path: string): ReaderAnnotation[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new ValidationError('expected annotations array or null', path);
+  }
+  const out: ReaderAnnotation[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const item = value[i];
+    if (!isPlainObject(item)) {
+      continue;
+    }
+    const id = normalizeOptionalLabel(item.id);
+    const nodeId = normalizeOptionalLabel(item.node_id);
+    const body = typeof item.body === 'string' ? item.body.trim() : '';
+    if (!id || !nodeId || !body) {
+      continue;
+    }
+    out.push({
+      id,
+      node_id: nodeId,
+      kind: normalizeOptionalLabel(item.kind) ?? 'comment',
+      status: normalizeOptionalLabel(item.status) ?? 'open',
+      term: normalizeOptionalLabel(item.term),
+      title: normalizeOptionalLabel(item.title),
+      body,
+      anchor_quote: normalizeOptionalLabel(item.anchor_quote),
+      author_label: normalizeOptionalLabel(item.author_label),
+      origin_label: normalizeOptionalLabel(item.origin_label),
+      incorporated_version: normalizeNonNegativeInt(item.incorporated_version),
+      created_at: normalizeOptionalLabel(item.created_at),
+    });
+  }
+  return out;
+}
+
 /**
  * Normalizes either a RenderInput wrapper ({ ast, manifest, options })
  * or a raw DocumentAST into a validated RenderInput.
@@ -828,6 +866,7 @@ export function normalizeRenderInput(input: unknown): RenderInput {
       asset_base_url: '',
       interactive: false,
       reader_header: null,
+      annotations: [],
     };
     if (input.options !== undefined && input.options !== null) {
       if (!isPlainObject(input.options)) {
@@ -846,6 +885,10 @@ export function normalizeRenderInput(input: unknown): RenderInput {
           input.options.reader_header,
           '$.options.reader_header',
         ),
+        annotations: normalizeReaderAnnotations(
+          input.options.annotations,
+          '$.options.annotations',
+        ),
       };
     }
     return { ast, manifest, options };
@@ -854,6 +897,6 @@ export function normalizeRenderInput(input: unknown): RenderInput {
   return {
     ast: validateAst(input),
     manifest: null,
-    options: { asset_base_url: '', interactive: false, reader_header: null },
+    options: { asset_base_url: '', interactive: false, reader_header: null, annotations: [] },
   };
 }

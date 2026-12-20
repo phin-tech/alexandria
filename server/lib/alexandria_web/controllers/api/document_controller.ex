@@ -212,10 +212,41 @@ defmodule AlexandriaWeb.API.DocumentController do
         "provenance_label" => prov_label
       }
 
+      inline_annotations =
+        doc
+        |> Annotations.list(%{})
+        |> Enum.reject(&(&1.status == "rejected"))
+        |> Enum.map(fn ann ->
+          origin = ann.origin || %{}
+
+          author_label =
+            case ann.author do
+              %{name: n} when is_binary(n) and n != "" -> n
+              %{email: e} when is_binary(e) and e != "" -> e
+              _ -> nil
+            end
+
+          %{
+            "id" => ann.id,
+            "node_id" => ann.node_id,
+            "kind" => ann.kind,
+            "status" => ann.status,
+            "term" => ann.resolution_term || ann.term,
+            "title" => ann.resolution_title || ann.title,
+            "body" => ann.resolution_body || ann.body,
+            "anchor_quote" => ann.anchor_quote,
+            "author_label" => author_label,
+            "origin_label" => origin["agent"] || origin["harness"],
+            "incorporated_version" => ann.incorporated_version,
+            "created_at" => if(ann.inserted_at, do: DateTime.to_iso8601(ann.inserted_at), else: nil)
+          }
+        end)
+
       case Renderer.render(ast, manifest,
              asset_base_url: asset_base_url,
              interactive: false,
-             reader_header: reader_header
+             reader_header: reader_header,
+             annotations: inline_annotations
            ) do
         {:ok, html} ->
           conn

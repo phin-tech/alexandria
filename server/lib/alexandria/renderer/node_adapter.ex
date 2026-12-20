@@ -47,6 +47,7 @@ defmodule Alexandria.Renderer.NodeAdapter do
         "interactive" => Keyword.get(opts, :interactive, false)
       }
       |> maybe_put_reader_header(Keyword.get(opts, :reader_header))
+      |> maybe_put_annotations(Keyword.get(opts, :annotations))
 
     wrapper = %{
       "ast" => ast,
@@ -65,6 +66,12 @@ defmodule Alexandria.Renderer.NodeAdapter do
   end
 
   defp maybe_put_reader_header(options, _), do: options
+
+  defp maybe_put_annotations(options, list) when is_list(list) and list != [] do
+    Map.put(options, "annotations", list)
+  end
+
+  defp maybe_put_annotations(options, _), do: options
 
   defp run_renderer(node_exe, cli_file, payload, timeout_ms) do
     suffix = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)

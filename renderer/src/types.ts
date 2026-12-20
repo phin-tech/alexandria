@@ -236,10 +236,26 @@ export interface ReaderHeaderOptions {
   provenance_label?: string | null;
 }
 
+export interface ReaderAnnotation {
+  id: string;
+  node_id: string;
+  kind: 'comment' | 'definition' | 'footnote' | 'revision' | string;
+  status: 'open' | 'accepted' | 'revised' | 'rejected' | string;
+  term?: string | null;
+  title?: string | null;
+  body: string;
+  anchor_quote?: string | null;
+  author_label?: string | null;
+  origin_label?: string | null;
+  incorporated_version?: number | null;
+  created_at?: string | null;
+}
+
 export interface RenderOptions {
   asset_base_url?: string;
   interactive?: boolean;
   reader_header?: ReaderHeaderOptions | null;
+  annotations?: ReaderAnnotation[] | null;
 }
 
 export interface RenderInput {

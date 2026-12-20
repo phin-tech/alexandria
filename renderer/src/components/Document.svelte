@@ -1,5 +1,12 @@
 <script lang="ts">
-  import type { DocumentAST, Manifest, RenderOptions, Section as SectionNode } from '../types';
+  import type {
+    Block as BlockNode,
+    DocumentAST,
+    Manifest,
+    ReaderAnnotation,
+    RenderOptions,
+    Section as SectionNode,
+  } from '../types';
   import { safeFragmentHref } from '../sanitize';
   import Inline from './Inline.svelte';
   import ReaderHeader from './ReaderHeader.svelte';
@@ -37,6 +44,41 @@
   const toc = $derived(extractToc(ast.sections));
   const assetBaseUrl = $derived(options.asset_base_url ?? '');
   const readerHeader = $derived(options.reader_header ?? null);
+  const annotationsUrl = $derived(readerHeader?.annotations_url ?? null);
+
+  function collectNodeIds(sections: SectionNode[], out = new Set<string>()): Set<string> {
+    for (const sec of sections) {
+      out.add(sec.id);
+      for (const child of sec.children as BlockNode[]) {
+        if (child.type === 'section') {
+          collectNodeIds([child], out);
+        } else {
+          out.add(child.id);
+        }
+      }
+    }
+    return out;
+  }
+
+  const annotationsByNode = $derived.by(() => {
+    const list = options.annotations ?? [];
+    if (list.length === 0) return null;
+    const map = new Map<string, ReaderAnnotation[]>();
+    for (const ann of list) {
+      const bucket = map.get(ann.node_id) ?? [];
+      bucket.push(ann);
+      map.set(ann.node_id, bucket);
+    }
+    return map;
+  });
+
+  const orphanAnnotations = $derived.by(() => {
+    const list = options.annotations ?? [];
+    if (list.length === 0) return [];
+    const ids = collectNodeIds(ast.sections);
+    ids.add(ast.id);
+    return list.filter((a) => !ids.has(a.node_id));
+  });
   const hasAuthors = $derived(Boolean(ast.meta?.authors && ast.meta.authors.length > 0));
   const hasTags = $derived(Boolean(ast.meta?.tags && ast.meta.tags.length > 0));
   const hasCreated = $derived(Boolean(ast.meta?.created));
@@ -143,11 +185,39 @@
 
   <main class="doc-body">
     {#each ast.sections as section}
-      <Section {section} depth={2} {assetBaseUrl} {registerMermaidSlot} />
+      <Section
+        {section}
+        depth={2}
+        {assetBaseUrl}
+        {registerMermaidSlot}
+        {annotationsByNode}
+        {annotationsUrl}
+      />
     {/each}
 
     {#if ast.references && ast.references.length > 0}
       <References references={ast.references} />
+    {/if}
+
+    {#if orphanAnnotations.length > 0}
+      <section class="doc-orphan-annotations" id="additional-annotations" aria-label="Additional document annotations">
+        <h2 class="doc-heading">Other Annotations</h2>
+        {#each orphanAnnotations as ann}
+          <div class="inline-ann-card inline-ann-status-{ann.status}">
+            <div class="inline-ann-meta">
+              <span class="inline-ann-kind inline-ann-kind-{ann.kind}">{ann.kind}</span>
+              <span class="inline-ann-status">{ann.status}</span>
+              <span class="inline-ann-inc">node: {ann.node_id}</span>
+            </div>
+            {#if ann.term}
+              <div class="inline-ann-heading">{ann.term}</div>
+            {:else if ann.title}
+              <div class="inline-ann-heading">{ann.title}</div>
+            {/if}
+            <p class="inline-ann-body">{ann.body}</p>
+          </div>
+        {/each}
+      </section>
     {/if}
   </main>
 

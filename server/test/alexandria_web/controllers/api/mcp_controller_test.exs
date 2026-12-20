@@ -55,7 +55,7 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
       assert ping_body["id"] == "p1"
       assert ping_body["result"] == %{}
 
-      # 4. tools/list -> all 8 Alexandria tools
+      # 4. tools/list -> all 12 Alexandria tools
       list_conn =
         mcp_post(
           %{"jsonrpc" => "2.0", "id" => 2, "method" => "tools/list"},
@@ -75,7 +75,11 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_list_versions",
                  "alexandria_get_source",
                  "alexandria_get_manifest",
-                 "alexandria_get_ast"
+                 "alexandria_get_ast",
+                 "alexandria_list_annotations",
+                 "alexandria_create_annotation",
+                 "alexandria_review_annotation",
+                 "alexandria_incorporate_proposals"
                ])
 
       # 5. tools/call alexandria_validate succeeds on example XML

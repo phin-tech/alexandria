@@ -2,7 +2,7 @@ defmodule AlexandriaWeb.API.Presenters do
   @moduledoc false
 
   alias Alexandria.Accounts.{ApiToken, User}
-  alias Alexandria.Documents.{Document, DocumentAsset, DocumentVersion}
+  alias Alexandria.Documents.{Annotation, Document, DocumentAsset, DocumentCollaborator, DocumentVersion}
 
   def user(%User{} = u) do
     %{
@@ -24,8 +24,8 @@ defmodule AlexandriaWeb.API.Presenters do
     }
   end
 
-  def document(%Document{} = d) do
-    %{
+  def document(%Document{} = d, role \\ nil) do
+    base = %{
       id: d.id,
       slug: d.slug,
       owner_id: d.owner_id,
@@ -39,7 +39,63 @@ defmodule AlexandriaWeb.API.Presenters do
       inserted_at: iso(d.inserted_at),
       updated_at: iso(d.updated_at)
     }
+
+    case role do
+      nil -> base
+      r when is_atom(r) -> Map.put(base, :my_role, Atom.to_string(r))
+      r when is_binary(r) -> Map.put(base, :my_role, r)
+    end
   end
+
+  def collaborator(%DocumentCollaborator{} = c) do
+    user_info =
+      case c.user do
+        %User{} = u -> %{email: u.email, name: u.name}
+        _ -> %{email: nil, name: nil}
+      end
+
+    %{
+      id: c.id,
+      document_id: c.document_id,
+      user_id: c.user_id,
+      email: user_info.email,
+      name: user_info.name,
+      role: c.role,
+      inserted_at: iso(c.inserted_at),
+      updated_at: iso(c.updated_at)
+    }
+  end
+
+  def annotation(%Annotation{} = a) do
+    %{
+      id: a.id,
+      document_id: a.document_id,
+      version_number: a.version_number,
+      node_id: a.node_id,
+      anchor_quote: a.anchor_quote,
+      kind: a.kind,
+      status: a.status,
+      term: a.term,
+      title: a.title,
+      body: a.body,
+      resolution_term: a.resolution_term,
+      resolution_title: a.resolution_title,
+      resolution_body: a.resolution_body,
+      reviewer_note: a.reviewer_note,
+      origin: a.origin || %{},
+      author_id: a.author_id,
+      author: party(a.author),
+      reviewer_id: a.reviewer_id,
+      reviewer: party(a.reviewer),
+      reviewed_at: iso(a.reviewed_at),
+      incorporated_version: a.incorporated_version,
+      inserted_at: iso(a.inserted_at),
+      updated_at: iso(a.updated_at)
+    }
+  end
+
+  defp party(%User{} = u), do: %{id: u.id, email: u.email, name: u.name}
+  defp party(_), do: nil
 
   def version(%DocumentVersion{} = v) do
     doc_id = v.document_id

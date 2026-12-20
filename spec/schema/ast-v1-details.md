@@ -131,10 +131,21 @@ When rendering a document for version `N` of document `doc_id`, the renderer rec
   "manifest": { /* optional Manifest */ },
   "options": {
     "asset_base_url": "/api/v1/documents/doc_id/versions/1/assets/",
-    "interactive": false
+    "interactive": false,
+    "reader_header": {
+      "back_url": "/documents/istio-migration-proposal",
+      "annotations_url": "/documents/istio-migration-proposal#annotations",
+      "version": 1,
+      "visibility": "shared",
+      "status": "review",
+      "annotations_count": 2,
+      "provenance_label": "architecture-assistant"
+    }
   }
 }
 ```
+
+When `reader_header` is present, the standalone renderer emits a quiet, single-line editorial bar at the top of the page (pure HTML/CSS, zero JS). When omitted or `null`, the document renders with no header bar (e.g., when embedded inside an iframe). All URLs in `reader_header` are sanitized (`https:`, `http:`, or single-leading-slash relative path starting with `/` and not `//`).
 
 If stdin is a raw `DocumentAST` (no `ast` wrapper), treat it directly with default options (`asset_base_url: ""`, `interactive: false`).
 Only safe asset paths (no `..`, no leading `/`, no scheme) and safe link schemes (`https:`, `http:`, `mailto:`, `#`) are permitted in rendered `href`/`src` attributes.

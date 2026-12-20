@@ -107,11 +107,12 @@ The first end-to-end milestone is publishing a technical proposal from one agent
 
 ### V2 — Collaborative understanding
 
-- Anchor annotations and suggested explanations to stable document passages.
-- Allow readers to ask their own agents for clarification and propose definitions, footnotes, or revisions.
-- Allow authors to accept, revise, or reject proposals.
-- Incorporate accepted changes into new published versions.
-- Provide a minimal reader header in standalone document view (back to library/version info, provenance, and annotation toggle) without distracting from the narrative.
+- Anchor annotations and suggested explanations to stable document passages (`node_id`, optional quoted text, and originating version).
+- Allow readers to ask their own agents for clarification and propose definitions, footnotes, comments, or revisions.
+- Enforce role-based collaboration per document: **`author`** (owner — manages collaborators, visibility, versions, and reviews), **`editor`** (publishes versions, reviews proposals, and annotates), **`commenter`** (reads and submits annotations/proposals), and **`viewer`** (read-only). Shared documents grant at least `viewer` access.
+- Allow `author` and `editor` roles to accept, revise, or reject proposals.
+- Incorporate accepted/revised proposals into new immutable published versions (re-validated against the XML schema and rendered to a new snapshot).
+- Provide a minimal reader header in standalone document view (back to library/version info, provenance, and annotation link) without distracting from the narrative.
 
 Ordinary database transactions and review workflows are sufficient for this stage; a CRDT is not required.
 

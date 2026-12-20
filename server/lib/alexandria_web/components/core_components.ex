@@ -34,6 +34,14 @@ defmodule AlexandriaWeb.CoreComponents do
     """
   end
 
+  attr :role, :any, required: true
+
+  def role_badge(assigns) do
+    ~H"""
+    <span :if={@role} class={"badge badge-role badge-role-#{@role}"}><%= @role %></span>
+    """
+  end
+
   def short_hash(nil), do: "—"
   def short_hash(hash) when is_binary(hash), do: String.slice(hash, 0, 12)
 

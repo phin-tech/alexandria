@@ -274,6 +274,7 @@ func newGetCmd(state *appState) *cobra.Command {
 		version string
 		format  string
 		outFile string
+		reader  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "get <document-id>",
@@ -311,7 +312,7 @@ func newGetCmd(state *appState) *cobra.Command {
 				}
 
 			case "rendered", "html":
-				html, err := c.GetRendered(ctx, docID, version)
+				html, err := c.GetRenderedWithOptions(ctx, docID, version, reader)
 				if err != nil {
 					return err
 				}
@@ -352,6 +353,7 @@ func newGetCmd(state *appState) *cobra.Command {
 	cmd.Flags().StringVar(&version, "version", "latest", "Version number or \"latest\"")
 	cmd.Flags().StringVar(&format, "format", "meta", "Output format: meta, source, rendered, manifest, ast")
 	cmd.Flags().StringVar(&outFile, "out", "", "Write output to file instead of stdout")
+	cmd.Flags().BoolVar(&reader, "reader", false, "Include standalone reader header (with --format rendered)")
 	return cmd
 }
 

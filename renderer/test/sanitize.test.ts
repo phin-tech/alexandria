@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   escapeHtml,
+  normalizeRenderInput,
   sanitizeAssetSrc,
+  sanitizeHeaderHref,
   sanitizeHref,
   validateAst,
   ValidationError,
@@ -116,6 +118,140 @@ describe('sanitizeAssetSrc', () => {
     expect(sanitizeAssetSrc('arch.png', '//evil.com/assets/')).toBeNull();
     expect(sanitizeAssetSrc('arch.png', '/api/../secret/')).toBeNull();
     expect(sanitizeAssetSrc('arch.png', 'https://evil.com/a?q=1')).toBeNull();
+  });
+});
+
+describe('sanitizeHeaderHref', () => {
+  it('allows safe https, http, and single-leading-slash relative paths', () => {
+    expect(sanitizeHeaderHref('/documents/foo')).toBe('/documents/foo');
+    expect(sanitizeHeaderHref('/documents/foo#annotations')).toBe(
+      '/documents/foo#annotations',
+    );
+    expect(sanitizeHeaderHref('/documents/foo?tab=notes#top')).toBe(
+      '/documents/foo?tab=notes#top',
+    );
+    expect(sanitizeHeaderHref('/')).toBe('/');
+    expect(sanitizeHeaderHref('https://alexandria.example/documents/foo')).toBe(
+      'https://alexandria.example/documents/foo',
+    );
+    expect(sanitizeHeaderHref('http://localhost:4000/documents/foo')).toBe(
+      'http://localhost:4000/documents/foo',
+    );
+  });
+
+  it('blocks protocol-relative URLs, dangerous schemes, backslashes, control chars, and whitespace obfuscation', () => {
+    const unsafe = [
+      '//evil.com',
+      '//evil.com/documents/foo',
+      '///evil.com',
+      '/\\evil.com',
+      'javascript:alert(1)',
+      'JaVaScRiPt:alert(1)',
+      'java\tscript:alert(1)',
+      'java\nscript:alert(1)',
+      'java script:alert(1)',
+      'vbscript:msgbox(1)',
+      'data:text/html,<script>alert(1)</script>',
+      'mailto:team@example.com',
+      'file:///etc/passwd',
+      'relative/path',
+      '#annotations',
+      '/documents/foo bar',
+      '/ /evil.com',
+      '/documents/foo\x00',
+      'https://example.com/a b',
+      'https:\\\\evil.com',
+      '',
+      '   ',
+      null,
+      undefined,
+    ];
+
+    for (const candidate of unsafe) {
+      expect(
+        sanitizeHeaderHref(candidate),
+        `expected null for ${String(candidate)}`,
+      ).toBeNull();
+    }
+  });
+});
+
+describe('normalizeRenderInput reader_header', () => {
+  it('defaults reader_header to null when absent', () => {
+    expect(normalizeRenderInput(istioMigrationAst).options?.reader_header).toBeNull();
+    expect(
+      normalizeRenderInput({ ast: istioMigrationAst, options: {} }).options
+        ?.reader_header,
+    ).toBeNull();
+  });
+
+  it('normalizes valid fields, drops unsafe URLs, and validates non-negative ints', () => {
+    const normalized = normalizeRenderInput({
+      ast: istioMigrationAst,
+      options: {
+        reader_header: {
+          back_url: '/documents/istio-migration-proposal',
+          annotations_url: 'javascript:alert(1)',
+          version: 2,
+          visibility: 'shared',
+          status: 'review',
+          annotations_count: 0,
+          provenance_label: '  architecture-assistant  ',
+        },
+      },
+    });
+
+    expect(normalized.options?.reader_header).toEqual({
+      back_url: '/documents/istio-migration-proposal',
+      annotations_url: null,
+      version: 2,
+      visibility: 'shared',
+      status: 'review',
+      annotations_count: 0,
+      provenance_label: 'architecture-assistant',
+    });
+
+    const clamped = normalizeRenderInput({
+      ast: istioMigrationAst,
+      options: {
+        reader_header: {
+          back_url: '//evil.com',
+          annotations_url: 'https://example.com/notes',
+          version: -1,
+          annotations_count: 2.5,
+          visibility: '   ',
+        },
+      },
+    });
+
+    expect(clamped.options?.reader_header).toEqual({
+      back_url: null,
+      annotations_url: 'https://example.com/notes',
+      version: null,
+      visibility: null,
+      status: null,
+      annotations_count: null,
+      provenance_label: null,
+    });
+
+    expect(
+      normalizeRenderInput({
+        ast: istioMigrationAst,
+        options: {
+          reader_header: {
+            version: Number.NaN,
+            annotations_count: Number.POSITIVE_INFINITY,
+          },
+        },
+      }).options?.reader_header,
+    ).toMatchObject({ version: null, annotations_count: null });
+
+    expect(() =>
+      normalizeRenderInput({
+        ast: istioMigrationAst,
+        options: { reader_header: 'invalid' },
+      }),
+    ).toThrow(ValidationError);
   });
 });
 

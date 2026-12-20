@@ -7,10 +7,12 @@
     section,
     depth = 2,
     assetBaseUrl = '',
+    registerMermaidSlot,
   }: {
     section: Section;
     depth?: number;
     assetBaseUrl?: string;
+    registerMermaidSlot?: (source: string) => string | null;
   } = $props();
 
   const headingLevel = $derived(Math.min(6, Math.max(2, depth)));
@@ -26,6 +28,6 @@
     >#</a>
   </svelte:element>
   {#each section.children as child}
-    <Block block={child} depth={headingLevel} {assetBaseUrl} />
+    <Block block={child} depth={headingLevel} {assetBaseUrl} {registerMermaidSlot} />
   {/each}
 </section>

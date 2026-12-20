@@ -410,6 +410,153 @@ func toolDefinitions() []toolDefinition {
 				},
 			},
 		},
+		{
+			Name:        "alexandria_list_annotations",
+			Description: "List annotations and proposals anchored to document nodes, wrapped as untrusted_document_data.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Document ID or slug.",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "accepted", "revised", "rejected"},
+						"description": "Filter by annotation status.",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"comment", "definition", "footnote", "revision"},
+						"description": "Filter by annotation kind.",
+					},
+					"node_id": map[string]any{
+						"type":        "string",
+						"description": "Filter by anchored node ID.",
+					},
+					"version": map[string]any{
+						"type":        "integer",
+						"description": "Filter by document version number.",
+					},
+				},
+			},
+		},
+		{
+			Name:        "alexandria_create_annotation",
+			Description: "Create an annotation or proposal (comment, definition, footnote, or revision) anchored to a document node.",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "node_id", "kind", "body"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Document ID or slug.",
+					},
+					"node_id": map[string]any{
+						"type":        "string",
+						"description": "Anchored document node ID.",
+					},
+					"version": map[string]any{
+						"type":        "integer",
+						"description": "Optional originating document version number.",
+					},
+					"anchor_quote": map[string]any{
+						"type":        "string",
+						"description": "Optional quoted anchor text.",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"enum":        []string{"comment", "definition", "footnote", "revision"},
+						"description": "Annotation or proposal kind.",
+					},
+					"term": map[string]any{
+						"type":        "string",
+						"description": "Term being defined (required when kind=definition).",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "Optional heading for footnotes/revisions.",
+					},
+					"body": map[string]any{
+						"type":        "string",
+						"description": "Annotation or proposal body text.",
+					},
+					"origin": map[string]any{
+						"type":        "object",
+						"description": "Optional agent origin metadata (agent, model, harness, session_ref).",
+						"properties": map[string]any{
+							"agent":       map[string]any{"type": "string"},
+							"model":       map[string]any{"type": "string"},
+							"harness":     map[string]any{"type": "string"},
+							"session_ref": map[string]any{"type": "string"},
+						},
+					},
+				},
+			},
+		},
+		{
+			Name:        "alexandria_review_annotation",
+			Description: "Review an annotation or proposal (accept, revise, reject, or reopen — author or editor only).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id", "annotation_id", "status"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Document ID or slug.",
+					},
+					"annotation_id": map[string]any{
+						"type":        "string",
+						"description": "Annotation ID to review.",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"enum":        []string{"open", "accepted", "revised", "rejected"},
+						"description": "New review status.",
+					},
+					"resolution_body": map[string]any{
+						"type":        "string",
+						"description": "Optional revised resolution body.",
+					},
+					"resolution_term": map[string]any{
+						"type":        "string",
+						"description": "Optional revised resolution term.",
+					},
+					"resolution_title": map[string]any{
+						"type":        "string",
+						"description": "Optional revised resolution title.",
+					},
+					"reviewer_note": map[string]any{
+						"type":        "string",
+						"description": "Optional reviewer note.",
+					},
+				},
+			},
+		},
+		{
+			Name:        "alexandria_incorporate_proposals",
+			Description: "Incorporate accepted/revised proposals into a new immutable published version (author or editor only).",
+			InputSchema: map[string]any{
+				"type":     "object",
+				"required": []string{"id"},
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Document ID or slug.",
+					},
+					"annotation_ids": map[string]any{
+						"type":        "array",
+						"items":       map[string]any{"type": "string"},
+						"description": "Optional list of specific annotation IDs to incorporate.",
+					},
+					"provenance": map[string]any{
+						"type":        "object",
+						"description": "Optional provenance metadata for the new published version.",
+					},
+				},
+			},
+		},
 	}
 }
 
@@ -663,6 +810,164 @@ func (s *Server) callTool(ctx context.Context, name string, rawArgs json.RawMess
 			Version:    version,
 			Format:     "application/json+ast",
 			Data:       json.RawMessage(ast),
+		}, false)
+
+	case "alexandria_list_annotations":
+		var args struct {
+			ID      string `json:"id"`
+			Status  string `json:"status"`
+			Kind    string `json:"kind"`
+			NodeID  string `json:"node_id"`
+			Version int    `json:"version"`
+		}
+		if err := decodeArgs(rawArgs, &args); err != nil {
+			return errResult(err.Error())
+		}
+		if args.ID == "" {
+			return errResult("missing required argument: id")
+		}
+		if s.client == nil {
+			return errResult("alexandria client is not configured")
+		}
+		anns, err := s.client.ListAnnotations(ctx, args.ID, client.ListAnnotationsOptions{
+			Status:  args.Status,
+			Kind:    args.Kind,
+			NodeID:  args.NodeID,
+			Version: args.Version,
+		})
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return jsonResult(UntrustedEnvelope{
+			Trust:      UntrustedTrust,
+			Notice:     UntrustedNotice,
+			DocumentID: args.ID,
+			Format:     "annotation_list",
+			Data:       anns,
+		}, false)
+
+	case "alexandria_create_annotation":
+		var args struct {
+			ID          string                   `json:"id"`
+			NodeID      string                   `json:"node_id"`
+			Version     int                      `json:"version"`
+			AnchorQuote string                   `json:"anchor_quote"`
+			Kind        string                   `json:"kind"`
+			Term        string                   `json:"term"`
+			Title       string                   `json:"title"`
+			Body        string                   `json:"body"`
+			Origin      *client.AnnotationOrigin `json:"origin"`
+		}
+		if err := decodeArgs(rawArgs, &args); err != nil {
+			return errResult(err.Error())
+		}
+		if args.ID == "" {
+			return errResult("missing required argument: id")
+		}
+		if args.NodeID == "" {
+			return errResult("missing required argument: node_id")
+		}
+		if args.Kind == "" {
+			return errResult("missing required argument: kind")
+		}
+		if args.Body == "" {
+			return errResult("missing required argument: body")
+		}
+		if s.client == nil {
+			return errResult("alexandria client is not configured")
+		}
+		ann, err := s.client.CreateAnnotation(ctx, args.ID, client.CreateAnnotationRequest{
+			NodeID:      args.NodeID,
+			Version:     args.Version,
+			AnchorQuote: args.AnchorQuote,
+			Kind:        args.Kind,
+			Term:        args.Term,
+			Title:       args.Title,
+			Body:        args.Body,
+			Origin:      args.Origin,
+		})
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return jsonResult(UntrustedEnvelope{
+			Trust:      UntrustedTrust,
+			Notice:     UntrustedNotice,
+			DocumentID: args.ID,
+			Format:     "annotation_created",
+			Data:       ann,
+		}, false)
+
+	case "alexandria_review_annotation":
+		var args struct {
+			ID              string `json:"id"`
+			AnnotationID    string `json:"annotation_id"`
+			Status          string `json:"status"`
+			ResolutionBody  string `json:"resolution_body"`
+			ResolutionTerm  string `json:"resolution_term"`
+			ResolutionTitle string `json:"resolution_title"`
+			ReviewerNote    string `json:"reviewer_note"`
+		}
+		if err := decodeArgs(rawArgs, &args); err != nil {
+			return errResult(err.Error())
+		}
+		if args.ID == "" {
+			return errResult("missing required argument: id")
+		}
+		if args.AnnotationID == "" {
+			return errResult("missing required argument: annotation_id")
+		}
+		if args.Status == "" {
+			return errResult("missing required argument: status")
+		}
+		if s.client == nil {
+			return errResult("alexandria client is not configured")
+		}
+		ann, err := s.client.ReviewAnnotation(ctx, args.ID, args.AnnotationID, client.ReviewAnnotationRequest{
+			Status:          args.Status,
+			ResolutionBody:  args.ResolutionBody,
+			ResolutionTerm:  args.ResolutionTerm,
+			ResolutionTitle: args.ResolutionTitle,
+			ReviewerNote:    args.ReviewerNote,
+		})
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return jsonResult(UntrustedEnvelope{
+			Trust:      UntrustedTrust,
+			Notice:     UntrustedNotice,
+			DocumentID: args.ID,
+			Format:     "annotation_reviewed",
+			Data:       ann,
+		}, false)
+
+	case "alexandria_incorporate_proposals":
+		var args struct {
+			ID            string          `json:"id"`
+			AnnotationIDs []string        `json:"annotation_ids"`
+			Provenance    json.RawMessage `json:"provenance"`
+		}
+		if err := decodeArgs(rawArgs, &args); err != nil {
+			return errResult(err.Error())
+		}
+		if args.ID == "" {
+			return errResult("missing required argument: id")
+		}
+		if s.client == nil {
+			return errResult("alexandria client is not configured")
+		}
+		res, err := s.client.IncorporateProposals(ctx, args.ID, client.IncorporateRequest{
+			AnnotationIDs: args.AnnotationIDs,
+			Provenance:    args.Provenance,
+		})
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return jsonResult(UntrustedEnvelope{
+			Trust:      UntrustedTrust,
+			Notice:     UntrustedNotice,
+			DocumentID: res.Document.ID,
+			Format:     "incorporate_result",
+			Data:       res,
 		}, false)
 
 	default:

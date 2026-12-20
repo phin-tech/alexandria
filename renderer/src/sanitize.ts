@@ -6,6 +6,7 @@ import type {
   DocumentAST,
   Inline,
   Manifest,
+  ReaderHeaderOptions,
   RenderInput,
   RenderOptions,
   Section,
@@ -140,6 +141,74 @@ export function sanitizeHref(url: string | null | undefined): string | null {
   }
 
   return null;
+}
+
+/**
+ * Validates and sanitizes a reader-header navigation href.
+ * Allows https:, http:, or a single-leading-slash relative path starting with /
+ * (and NOT //, no \, no control chars, no whitespace obfuscation).
+ */
+export function sanitizeHeaderHref(url: string | null | undefined): string | null {
+  if (typeof url !== 'string') {
+    return null;
+  }
+  if (CONTROL_CHAR_RE.test(url)) {
+    return null;
+  }
+
+  const trimmed = url.trim();
+  if (trimmed.length === 0 || trimmed.includes('\\') || WHITESPACE_RE.test(trimmed)) {
+    return null;
+  }
+
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) {
+      return null;
+    }
+    try {
+      const parsed = new URL(trimmed, 'https://alexandria.invalid');
+      if (
+        parsed.origin !== 'https://alexandria.invalid' ||
+        !parsed.pathname.startsWith('/') ||
+        parsed.pathname.startsWith('//')
+      ) {
+        return null;
+      }
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return null;
+    }
+  }
+
+  const colonIdx = trimmed.indexOf(':');
+  if (colonIdx === -1) {
+    return null;
+  }
+  const schemePart = trimmed.slice(0, colonIdx);
+  if (!/^[A-Za-z][A-Za-z0-9+.-]*$/.test(schemePart)) {
+    return null;
+  }
+
+  const lowerScheme = schemePart.toLowerCase();
+  if (lowerScheme !== 'https' && lowerScheme !== 'http') {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (
+    (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+    parsed.hostname.length === 0
+  ) {
+    return null;
+  }
+
+  return parsed.toString();
 }
 
 /**
@@ -700,6 +769,43 @@ export function validateAst(input: unknown): DocumentAST {
   };
 }
 
+function normalizeNonNegativeInt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    return null;
+  }
+  return value >= 0 ? value : null;
+}
+
+function normalizeOptionalLabel(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizeReaderHeader(value: unknown, path: string): ReaderHeaderOptions | null {
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (!isPlainObject(value)) {
+    throw new ValidationError('expected reader_header object or null', path);
+  }
+  return {
+    back_url: sanitizeHeaderHref(
+      typeof value.back_url === 'string' ? value.back_url : null,
+    ),
+    annotations_url: sanitizeHeaderHref(
+      typeof value.annotations_url === 'string' ? value.annotations_url : null,
+    ),
+    version: normalizeNonNegativeInt(value.version),
+    visibility: normalizeOptionalLabel(value.visibility),
+    status: normalizeOptionalLabel(value.status),
+    annotations_count: normalizeNonNegativeInt(value.annotations_count),
+    provenance_label: normalizeOptionalLabel(value.provenance_label),
+  };
+}
+
 /**
  * Normalizes either a RenderInput wrapper ({ ast, manifest, options })
  * or a raw DocumentAST into a validated RenderInput.
@@ -718,7 +824,11 @@ export function normalizeRenderInput(input: unknown): RenderInput {
       }
       manifest = input.manifest as Manifest;
     }
-    let options: RenderOptions = { asset_base_url: '', interactive: false };
+    let options: RenderOptions = {
+      asset_base_url: '',
+      interactive: false,
+      reader_header: null,
+    };
     if (input.options !== undefined && input.options !== null) {
       if (!isPlainObject(input.options)) {
         throw new ValidationError('expected options object', '$.options');
@@ -732,6 +842,10 @@ export function normalizeRenderInput(input: unknown): RenderInput {
           input.options.interactive === undefined
             ? false
             : Boolean(input.options.interactive),
+        reader_header: normalizeReaderHeader(
+          input.options.reader_header,
+          '$.options.reader_header',
+        ),
       };
     }
     return { ast, manifest, options };
@@ -740,6 +854,6 @@ export function normalizeRenderInput(input: unknown): RenderInput {
   return {
     ast: validateAst(input),
     manifest: null,
-    options: { asset_base_url: '', interactive: false },
+    options: { asset_base_url: '', interactive: false, reader_header: null },
   };
 }

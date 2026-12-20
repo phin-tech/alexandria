@@ -39,6 +39,13 @@
   --chart-5: #be123c;
   --chart-grid: #e5e1d8;
   --chart-axis: #9b9389;
+  --mermaid-bg: #faf9f6;
+  --mermaid-fg: #1c1917;
+  --mermaid-line: #8c847a;
+  --mermaid-accent: #1d4ed8;
+  --mermaid-muted: #6f6861;
+  --mermaid-surface: #f3f1ec;
+  --mermaid-border: #cfc9bc;
   --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, 'Times New Roman', serif;
   --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Menlo, Monaco, Consolas, monospace;
@@ -87,6 +94,13 @@
     --chart-5: #fb7185;
     --chart-grid: #322e29;
     --chart-axis: #78716c;
+    --mermaid-bg: #1d1b19;
+    --mermaid-fg: #eceae4;
+    --mermaid-line: #78716c;
+    --mermaid-accent: #7aa2ff;
+    --mermaid-muted: #9a938a;
+    --mermaid-surface: #25221f;
+    --mermaid-border: #49433c;
   }
 }
 
@@ -111,6 +125,118 @@ body {
   padding: 0;
   background: var(--bg);
   color: var(--ink);
+}
+
+/* Standalone reader header */
+.reader-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  width: 100%;
+  background: color-mix(in srgb, var(--bg) 94%, var(--surface-subtle));
+  border-bottom: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  line-height: 1.2;
+  color: var(--ink-muted);
+}
+
+.reader-header-inner {
+  max-width: var(--max-width);
+  margin: 0 auto;
+  min-height: 2.5rem;
+  padding: 0.45rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  overflow-x: auto;
+}
+
+.reader-header-left {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.reader-header-back {
+  color: var(--ink-secondary);
+  text-decoration: none;
+  font-weight: 500;
+  padding-right: 0.25rem;
+}
+
+.reader-header-back:hover,
+.reader-header-back:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  outline: none;
+}
+
+.reader-header-version {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+}
+
+.reader-header-visibility {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.14rem 0.5rem;
+}
+
+.reader-header-visibility-shared {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--border);
+}
+
+.reader-header-status {
+  color: var(--ink-secondary);
+}
+
+.reader-header-provenance {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.reader-header-provenance::before {
+  content: '·';
+  margin-right: 0.5rem;
+  color: var(--border-strong);
+}
+
+.reader-header-annotations {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.reader-header-annotations:hover,
+.reader-header-annotations:focus-visible {
+  text-decoration: underline;
+  outline: none;
+}
+
+.reader-header + .document {
+  padding-top: 2.75rem;
 }
 
 .document {
@@ -573,6 +699,47 @@ a:focus-visible {
   margin-bottom: 0.5rem;
 }
 
+.figure-diagram-svg {
+  display: flex;
+  justify-content: center;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow-x: auto;
+}
+
+.figure-diagram-svg svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.diagram-source-details {
+  margin-top: 0.6rem;
+}
+
+.diagram-source-summary {
+  display: inline-block;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  cursor: pointer;
+  user-select: none;
+  padding: 0.15rem 0;
+}
+
+.diagram-source-summary:hover,
+.diagram-source-summary:focus-visible {
+  color: var(--ink-secondary);
+  outline: none;
+}
+
+.diagram-source-details[open] .diagram-source-summary {
+  margin-bottom: 0.45rem;
+}
+
 .diagram-content {
   margin: 0;
   padding: 0.95rem 1.1rem;
@@ -997,6 +1164,13 @@ a:focus-visible {
     --code-header: #eeeeee;
     --code-ink: #000000;
     --inline-code-bg: #f0f0f0;
+    --mermaid-bg: #ffffff;
+    --mermaid-fg: #000000;
+    --mermaid-line: #555555;
+    --mermaid-accent: #000000;
+    --mermaid-muted: #555555;
+    --mermaid-surface: #f5f5f5;
+    --mermaid-border: #888888;
   }
 
   @page {
@@ -1012,7 +1186,17 @@ a:focus-visible {
     padding: 0;
   }
 
+  .reader-header,
   .heading-anchor {
+    display: none;
+  }
+
+  .figure-diagram-svg {
+    border-color: var(--border);
+    background: #ffffff;
+  }
+
+  .diagram-source-details {
     display: none;
   }
 

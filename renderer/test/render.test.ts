@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sanitizeMermaidSvg } from '../src/mermaid';
 import { CONTENT_SECURITY_POLICY, renderDocument } from '../src/render';
 import type { DocumentAST } from '../src/types';
 import { istioMigrationAst } from './istio-fixture';
@@ -329,5 +330,206 @@ describe('renderDocument SSR', () => {
     const b = renderDocument(istioMigrationAst);
     expect(a.html).toBe(b.html);
     expect(a.sha256).toBe(b.sha256);
+  });
+
+  it('omits reader_header completely when absent or null', () => {
+    const absent = renderDocument({ ast: istioMigrationAst, options: {} });
+    const explicitNull = renderDocument({
+      ast: istioMigrationAst,
+      options: { reader_header: null },
+    });
+
+    expect(absent.html).not.toContain('class="reader-header"');
+    expect(absent.html).not.toContain('← Alexandria');
+    expect(explicitNull.html).not.toContain('class="reader-header"');
+    expect(explicitNull.html).not.toContain('← Alexandria');
+  });
+
+  it('renders a quiet, escaped reader_header with safe links only', () => {
+    const { html } = renderDocument({
+      ast: istioMigrationAst,
+      options: {
+        reader_header: {
+          back_url: '/documents/istio-migration-proposal',
+          annotations_url: '/documents/istio-migration-proposal#annotations',
+          version: 2,
+          visibility: 'shared',
+          status: 'review <script>alert(1)</script>',
+          annotations_count: 3,
+          provenance_label: 'architecture-assistant',
+        },
+      },
+    });
+
+    expect(html).toContain('class="reader-header"');
+    expect(html).toContain('aria-label="Document reader bar"');
+    expect(html).toContain('href="/documents/istio-migration-proposal"');
+    expect(html).toContain('← Alexandria');
+    expect(html).toContain('>v2</span>');
+    expect(html).toContain('reader-header-visibility-shared');
+    expect(html).toContain('>shared</span>');
+    expect(html).toContain('review &lt;script>alert(1)&lt;/script>');
+    expect(html).toContain('architecture-assistant');
+    expect(html).toContain('href="/documents/istio-migration-proposal#annotations"');
+    expect(html).toContain('Annotations (3)');
+    expect(html).toContain('.reader-header,');
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toContain('<!--');
+
+    const unsafe = renderDocument({
+      ast: istioMigrationAst,
+      options: {
+        reader_header: {
+          back_url: '//evil.com/phish',
+          annotations_url: 'javascript:alert(1)',
+          version: 1,
+          visibility: 'private',
+          annotations_count: 5,
+        },
+      },
+    });
+
+    expect(unsafe.html).toContain('class="reader-header"');
+    expect(unsafe.html).toContain('>v1</span>');
+    expect(unsafe.html).toContain('>private</span>');
+    expect(unsafe.html).not.toContain('//evil.com');
+    expect(unsafe.html).not.toContain('javascript:alert(1)');
+    expect(unsafe.html).not.toContain('← Alexandria');
+    expect(unsafe.html).not.toContain('Annotations (5)');
+  });
+});
+
+describe('renderDocument Mermaid SSR', () => {
+  function mermaidAst(diagrams: Array<{ id: string; alt: string; content: string }>): DocumentAST {
+    return {
+      version: '1.0',
+      id: 'mermaid-doc',
+      lang: 'en',
+      title: 'Mermaid Diagrams',
+      sections: [
+        {
+          type: 'section',
+          id: 'diagrams',
+          heading: 'Diagrams',
+          children: diagrams.map((d) => ({
+            type: 'figure',
+            id: d.id,
+            src: null,
+            alt: d.alt,
+            caption: null,
+            diagram: { format: 'mermaid', content: d.content },
+          })),
+        },
+      ],
+    };
+  }
+
+  it('renders valid flowchart and sequence diagrams as sanitized SVG with collapsible source', () => {
+    const ast = mermaidAst([
+      {
+        id: 'fig-flow',
+        alt: 'Request flow',
+        content: 'graph LR\n  Client["Cost $100 $&"] --> Gateway[Envoy Gateway]\n  Gateway --> App',
+      },
+      {
+        id: 'fig-seq',
+        alt: 'Auth sequence',
+        content: 'sequenceDiagram\n  Client->>Auth: Login\n  Auth-->>Client: Token',
+      },
+    ]);
+
+    const first = renderDocument(ast);
+    const second = renderDocument(ast);
+    expect(first.html).toBe(second.html);
+    expect(first.sha256).toBe(second.sha256);
+
+    const { html } = first;
+    expect(html).toContain('class="figure-diagram-svg"');
+    expect(html).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(html).toContain('Cost $100 $&amp;');
+    expect(html).toContain('Envoy Gateway');
+    expect(html).toContain('Login');
+    expect(html).toContain('Token');
+    expect(html).toContain('<details class="diagram-source-details">');
+    expect(html).toContain('<summary class="diagram-source-summary">Mermaid source</summary>');
+    expect(html).toContain('diagram-mermaid');
+    expect(html).toContain('.figure-diagram-svg svg text {');
+    expect(html).not.toMatch(/fonts\.googleapis\.com/i);
+    expect(html).not.toMatch(/@import/i);
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<foreignObject\b/i);
+    expect(html).not.toContain('<!--');
+    expect(html).not.toContain('ALEXANDRIA_MERMAID_');
+  });
+
+  it('falls back cleanly to escaped pre source for invalid or unsupported Mermaid diagrams', () => {
+    const { html } = renderDocument(
+      mermaidAst([
+        {
+          id: 'fig-invalid',
+          alt: 'Broken diagram',
+          content: 'not valid mermaid %%% <script>alert(1)</script>',
+        },
+        {
+          id: 'fig-gantt',
+          alt: 'Unsupported gantt',
+          content: 'gantt\n  title Plan\n  section A\n  Task :a1, 2026-01-01, 5d',
+        },
+      ]),
+    );
+
+    expect(html).not.toContain('class="figure-diagram-svg"');
+    expect(html).not.toContain('class="diagram-source-details"');
+    expect(html).toContain('diagram-mermaid');
+    expect(html).toContain('&lt;script>alert(1)&lt;/script>');
+    expect(html).toContain('gantt');
+    expect(html).not.toMatch(/<script\b/i);
+  });
+
+  it('escapes XSS payloads inside Mermaid node labels and never emits executable scripts', () => {
+    const { html } = renderDocument(
+      mermaidAst([
+        {
+          id: 'fig-xss',
+          alt: 'XSS test',
+          content: 'graph TD\n  A[<script>alert(1)</script>] --> B["onerror=alert(1)"]',
+        },
+      ]),
+    );
+
+    expect(html).toContain('class="figure-diagram-svg"');
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/<foreignObject\b/i);
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('sanitizeMermaidSvg rejects dangerous tags, event handlers, external URLs, and unsafe CSS', () => {
+    const badSvgs = [
+      '<svg><script>alert(1)</script></svg>',
+      '<svg><foreignObject><div>x</div></foreignObject></svg>',
+      '<svg><iframe src="https://evil.com"></iframe></svg>',
+      '<svg onload="alert(1)"></svg>',
+      '<svg><rect onclick="alert(1)" /></svg>',
+      '<svg><a href="javascript:alert(1)"><text>x</text></a></svg>',
+      '<svg><use xlink:href="https://evil.com/x.svg#a" /></svg>',
+      '<svg><image href="https://evil.com/x.png" /></svg>',
+      '<svg><rect style="fill: url(https://evil.com/x)" /></svg>',
+      '<svg><style>rect { background: url(https://evil.com/x); }</style></svg>',
+      '<svg><!-- comment --></svg>',
+      '<div>not svg</div>',
+    ];
+
+    for (const candidate of badSvgs) {
+      expect(sanitizeMermaidSvg(candidate), `expected null for ${candidate}`).toBeNull();
+    }
+
+    const safeSvg = sanitizeMermaidSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>@import url(\'https://fonts.googleapis.com/css2?family=Inter\');\ntext { font-family: \'Inter\', system-ui, sans-serif; }</style><g data-label="onerror=alert(1)"><rect width="10" height="10" fill="url(#grad)"/></g></svg>',
+    );
+    expect(safeSvg).not.toBeNull();
+    expect(safeSvg).not.toContain('fonts.googleapis.com');
+    expect(safeSvg).not.toContain('@import');
+    expect(safeSvg).toContain('.figure-diagram-svg svg text {');
+    expect(safeSvg).toContain('font-family: var(--font-sans);');
   });
 });

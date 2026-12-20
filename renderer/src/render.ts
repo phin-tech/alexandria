@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { render } from 'svelte/server';
 import Document from './components/Document.svelte';
 import documentCss from './styles/document.css?raw';
+import { renderMermaidSafe } from './mermaid';
 import { escapeHtml, normalizeRenderInput } from './sanitize';
 import type { DocumentAST, RenderInput, RenderResult } from './types';
 
@@ -19,14 +20,32 @@ const SVELTE_HYDRATION_COMMENT_RE = /<!--(?:\[(?:-?\d+)?|\]|)-->/g;
 export function renderDocument(input: RenderInput | DocumentAST): RenderResult {
   const { ast, manifest, options } = normalizeRenderInput(input);
 
+  // Inject strictly sanitized server-rendered Mermaid SVGs via a per-render
+  // cryptographic nonce placeholder so Svelte components keep zero `{@html}`.
+  const mermaidNonce = randomBytes(16).toString('hex');
+  const mermaidSlots: Array<{ token: string; svg: string }> = [];
+  const registerMermaidSlot = (source: string): string | null => {
+    const svg = renderMermaidSafe(source);
+    if (!svg) {
+      return null;
+    }
+    const token = `ALEXANDRIA_MERMAID_${mermaidNonce}_${mermaidSlots.length}_END`;
+    mermaidSlots.push({ token, svg });
+    return token;
+  };
+
   const { body: rawBody } = render(Document, {
     props: {
       ast,
       manifest: manifest ?? null,
       options: options ?? {},
+      registerMermaidSlot,
     },
   });
-  const body = rawBody.replace(SVELTE_HYDRATION_COMMENT_RE, '');
+  let body = rawBody.replace(SVELTE_HYDRATION_COMMENT_RE, '');
+  for (const slot of mermaidSlots) {
+    body = body.replaceAll(slot.token, () => slot.svg);
+  }
 
   const safeLang = escapeHtml(ast.lang || 'en');
   const safeTitle = escapeHtml(ast.title);

@@ -51,6 +51,14 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/manifest", DocumentController, :manifest
     get "/documents/:id/versions/:version/ast", DocumentController, :ast
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
+    get "/documents/:id/annotations", AnnotationController, :index
+  end
+
+  # Authenticated API v1 reads (session cookie or bearer token)
+  scope "/api/v1", AlexandriaWeb.API do
+    pipe_through [:api, :api_auth]
+
+    get "/documents/:id/collaborators", CollaboratorController, :index
   end
 
   # Authenticated API v1 mutations & token management
@@ -62,6 +70,12 @@ defmodule AlexandriaWeb.Router do
     post "/documents", DocumentController, :create
     patch "/documents/:id", DocumentController, :update
     post "/documents/:id/versions", DocumentController, :create_version
+    post "/documents/:id/collaborators", CollaboratorController, :create
+    delete "/documents/:id/collaborators/:user_id", CollaboratorController, :delete
+    post "/documents/:id/annotations", AnnotationController, :create
+    patch "/documents/:id/annotations/:annotation_id", AnnotationController, :update
+    delete "/documents/:id/annotations/:annotation_id", AnnotationController, :delete
+    post "/documents/:id/incorporate", AnnotationController, :incorporate
   end
 
   # Public OIDC config endpoint

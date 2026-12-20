@@ -41,13 +41,17 @@ defmodule Alexandria.Renderer.NodeAdapter do
   end
 
   defp encode_payload(ast, manifest, opts) do
-    wrapper = %{
-      "ast" => ast,
-      "manifest" => manifest,
-      "options" => %{
+    options =
+      %{
         "asset_base_url" => Keyword.get(opts, :asset_base_url, ""),
         "interactive" => Keyword.get(opts, :interactive, false)
       }
+      |> maybe_put_reader_header(Keyword.get(opts, :reader_header))
+
+    wrapper = %{
+      "ast" => ast,
+      "manifest" => manifest,
+      "options" => options
     }
 
     case Jason.encode(wrapper) do
@@ -55,6 +59,12 @@ defmodule Alexandria.Renderer.NodeAdapter do
       {:error, reason} -> {:error, {:encode_failed, reason}}
     end
   end
+
+  defp maybe_put_reader_header(options, header) when is_map(header) do
+    Map.put(options, "reader_header", header)
+  end
+
+  defp maybe_put_reader_header(options, _), do: options
 
   defp run_renderer(node_exe, cli_file, payload, timeout_ms) do
     suffix = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)

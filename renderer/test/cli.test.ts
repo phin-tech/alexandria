@@ -56,6 +56,37 @@ describe('dist/cli.js end-to-end', () => {
     expect(html).toContain('Provenance (untrusted metadata)');
   });
 
+  it('renders reader_header when supplied in options', () => {
+    const payload = JSON.stringify({
+      ast: istioMigrationAst,
+      options: {
+        reader_header: {
+          back_url: '/documents/istio-migration-proposal',
+          annotations_url: '/documents/istio-migration-proposal#annotations',
+          version: 2,
+          visibility: 'shared',
+          status: 'review',
+          annotations_count: 2,
+          provenance_label: 'architecture-assistant',
+        },
+      },
+    });
+
+    const proc = runCli(payload);
+    expect(proc.status).toBe(0);
+    expect(proc.stderr).toBe('');
+
+    const html = proc.stdout;
+    expect(html).toContain('class="reader-header"');
+    expect(html).toContain('href="/documents/istio-migration-proposal"');
+    expect(html).toContain('← Alexandria');
+    expect(html).toContain('>v2</span>');
+    expect(html).toContain('>shared</span>');
+    expect(html).toContain('architecture-assistant');
+    expect(html).toContain('Annotations (2)');
+    expect(html).not.toMatch(/<script\b/i);
+  });
+
   it('renders raw DocumentAST without wrapper', () => {
     const proc = runCli(JSON.stringify(istioMigrationAst));
     expect(proc.status).toBe(0);

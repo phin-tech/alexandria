@@ -729,3 +729,340 @@ a:hover {
     grid-template-columns: 1fr;
   }
 }
+
+/* Role badges */
+
+.badge-role {
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  border: 1px solid var(--rule-strong);
+}
+
+.badge-role-author {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: #e6c9c2;
+}
+
+.badge-role-editor {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border-color: var(--ok-border);
+}
+
+.badge-role-commenter {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-color: var(--warn-border);
+}
+
+/* Collaborators sidebar card */
+
+.collab-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.collab-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+
+.collab-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.collab-email {
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.collab-sub {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.collab-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.collab-form {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.input-sm {
+  padding: 0.38rem 0.6rem;
+  font-size: 0.84rem;
+}
+
+.select-xs {
+  padding: 0.2rem 0.4rem;
+  font-size: 0.76rem;
+  width: auto;
+}
+
+.btn-link-danger {
+  background: transparent;
+  border: 0;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 0.15rem 0.3rem;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.btn-link-danger:hover {
+  color: var(--err-ink);
+}
+
+/* Annotations & Proposals section */
+
+.annotations-section {
+  margin-top: 2.25rem;
+  padding-top: 1.75rem;
+  border-top: 1px solid var(--rule-strong);
+}
+
+.annotations-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.annotations-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.55rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.annotations-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+  color: var(--ink-muted);
+}
+
+.ann-tabs {
+  display: flex;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.15rem;
+}
+
+.ann-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 0.84rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ann-tab:hover {
+  background: var(--surface-muted);
+}
+
+.ann-tab-active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+
+.ann-tab-count {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.ann-composer {
+  margin-bottom: 1.25rem;
+}
+
+.ann-composer-row {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.ann-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.ann-card {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 1.1rem 1.25rem;
+}
+
+.ann-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.55rem;
+}
+
+.ann-anchor {
+  color: var(--accent);
+  font-size: 0.79rem;
+  background: var(--accent-soft);
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+}
+
+.ann-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.ann-origin {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  margin-bottom: 0.45rem;
+}
+
+.ann-quote {
+  margin: 0.4rem 0 0.65rem;
+  padding: 0.45rem 0.85rem;
+  border-left: 3px solid var(--rule-strong);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 0.92rem;
+}
+
+.ann-term {
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  color: var(--ink);
+  margin-bottom: 0.2rem;
+}
+
+.ann-card-title {
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 0.25rem;
+}
+
+.ann-body {
+  margin: 0.25rem 0 0;
+  color: var(--ink);
+  font-size: 0.93rem;
+  white-space: pre-wrap;
+}
+
+.ann-orig {
+  margin-top: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--ink-muted);
+  border-top: 1px dashed var(--rule);
+  padding-top: 0.45rem;
+}
+
+.ann-reviewer-note {
+  margin-top: 0.55rem;
+  font-size: 0.84rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 4px;
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+}
+
+.ann-revise-box {
+  margin-top: 0.75rem;
+  padding: 0.85rem;
+  border-radius: var(--radius);
+  background: var(--paper);
+  border: 1px solid var(--rule-strong);
+}
+
+.ann-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.85rem;
+}
+
+.badge-kind {
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  border: 1px solid var(--rule);
+}
+
+.badge-kind-definition {
+  background: #eef2f6;
+  color: #294c6b;
+  border-color: #c8d8e6;
+}
+
+.badge-kind-footnote {
+  background: var(--surface-muted);
+  color: var(--ink-secondary);
+  border-color: var(--rule-strong);
+}
+
+.badge-kind-revision {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border-color: var(--warn-border);
+}
+
+.badge-ann-open {
+  background: var(--surface);
+  color: var(--ink-secondary);
+  border: 1px solid var(--rule-strong);
+}
+
+.badge-ann-accepted {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border: 1px solid var(--ok-border);
+}
+
+.badge-ann-revised {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border: 1px solid var(--warn-border);
+}
+
+.badge-ann-rejected {
+  background: var(--err-bg);
+  color: var(--err-ink);
+  border: 1px solid var(--err-border);
+}
+
+.badge-incorporated {
+  background: var(--ok-bg);
+  color: var(--ok-ink);
+  border: 1px solid var(--ok-border);
+}

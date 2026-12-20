@@ -12,6 +12,7 @@ import (
 	"net/textproto"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -422,7 +423,17 @@ func (c *Client) GetSource(ctx context.Context, id, version string) (string, err
 
 // GetRendered calls GET /api/v1/documents/{id}/versions/{version}/rendered.
 func (c *Client) GetRendered(ctx context.Context, id, version string) (string, error) {
-	body, _, status, err := c.do(ctx, http.MethodGet, versionPath(id, version)+"/rendered", nil, "", "text/html")
+	return c.GetRenderedWithOptions(ctx, id, version, false)
+}
+
+// GetRenderedWithOptions calls GET /api/v1/documents/{id}/versions/{version}/rendered,
+// appending ?reader=1 when reader is true.
+func (c *Client) GetRenderedWithOptions(ctx context.Context, id, version string, reader bool) (string, error) {
+	path := versionPath(id, version) + "/rendered"
+	if reader {
+		path += "?reader=1"
+	}
+	body, _, status, err := c.do(ctx, http.MethodGet, path, nil, "", "text/html")
 	if err != nil {
 		return "", err
 	}
@@ -476,6 +487,165 @@ func (c *Client) GetAsset(ctx context.Context, id, version, name string) (*Asset
 		Data:        body,
 		ContentType: hdr.Get("Content-Type"),
 	}, nil
+}
+
+// ListCollaborators calls GET /api/v1/documents/{id}/collaborators.
+func (c *Client) ListCollaborators(ctx context.Context, docID string) (*CollaboratorsResponse, error) {
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/collaborators"
+	body, _, status, err := c.do(ctx, http.MethodGet, path, nil, "", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	var out CollaboratorsResponse
+	if err := unmarshalObject(body, &out, "data"); err != nil {
+		return nil, fmt.Errorf("parse collaborators response: %w", err)
+	}
+	return &out, nil
+}
+
+// SetCollaborator calls POST /api/v1/documents/{id}/collaborators.
+func (c *Client) SetCollaborator(ctx context.Context, docID, email, role string) (*Collaborator, error) {
+	payload, err := json.Marshal(map[string]string{
+		"email": email,
+		"role":  role,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal collaborator request: %w", err)
+	}
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/collaborators"
+	body, _, status, err := c.do(ctx, http.MethodPost, path, bytes.NewReader(payload), "application/json", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	var col Collaborator
+	if err := unmarshalObject(body, &col, "collaborator", "data"); err != nil {
+		return nil, fmt.Errorf("parse collaborator response: %w", err)
+	}
+	return &col, nil
+}
+
+// RemoveCollaborator calls DELETE /api/v1/documents/{id}/collaborators/{user_id}.
+func (c *Client) RemoveCollaborator(ctx context.Context, docID, userID string) error {
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/collaborators/" + url.PathEscape(userID)
+	body, _, status, err := c.do(ctx, http.MethodDelete, path, nil, "", "application/json")
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return parseAPIError(status, body)
+	}
+	return nil
+}
+
+// ListAnnotations calls GET /api/v1/documents/{id}/annotations with optional filters.
+func (c *Client) ListAnnotations(ctx context.Context, docID string, opts ListAnnotationsOptions) ([]Annotation, error) {
+	q := url.Values{}
+	if opts.Status != "" {
+		q.Set("status", opts.Status)
+	}
+	if opts.Kind != "" {
+		q.Set("kind", opts.Kind)
+	}
+	if opts.NodeID != "" {
+		q.Set("node_id", opts.NodeID)
+	}
+	if opts.Version > 0 {
+		q.Set("version", strconv.Itoa(opts.Version))
+	}
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/annotations"
+	if enc := q.Encode(); enc != "" {
+		path += "?" + enc
+	}
+	body, _, status, err := c.do(ctx, http.MethodGet, path, nil, "", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	var anns []Annotation
+	if err := unmarshalList(body, &anns, "annotations", "data"); err != nil {
+		return nil, fmt.Errorf("parse annotations response: %w", err)
+	}
+	return anns, nil
+}
+
+// CreateAnnotation calls POST /api/v1/documents/{id}/annotations.
+func (c *Client) CreateAnnotation(ctx context.Context, docID string, req CreateAnnotationRequest) (*Annotation, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal annotation request: %w", err)
+	}
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/annotations"
+	body, _, status, err := c.do(ctx, http.MethodPost, path, bytes.NewReader(payload), "application/json", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	var ann Annotation
+	if err := unmarshalObject(body, &ann, "annotation", "data"); err != nil {
+		return nil, fmt.Errorf("parse annotation response: %w", err)
+	}
+	return &ann, nil
+}
+
+// ReviewAnnotation calls PATCH /api/v1/documents/{id}/annotations/{annotation_id}.
+func (c *Client) ReviewAnnotation(ctx context.Context, docID, annotationID string, req ReviewAnnotationRequest) (*Annotation, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal review request: %w", err)
+	}
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/annotations/" + url.PathEscape(annotationID)
+	body, _, status, err := c.do(ctx, http.MethodPatch, path, bytes.NewReader(payload), "application/json", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	var ann Annotation
+	if err := unmarshalObject(body, &ann, "annotation", "data"); err != nil {
+		return nil, fmt.Errorf("parse annotation response: %w", err)
+	}
+	return &ann, nil
+}
+
+// DeleteAnnotation calls DELETE /api/v1/documents/{id}/annotations/{annotation_id}.
+func (c *Client) DeleteAnnotation(ctx context.Context, docID, annotationID string) error {
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/annotations/" + url.PathEscape(annotationID)
+	body, _, status, err := c.do(ctx, http.MethodDelete, path, nil, "", "application/json")
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return parseAPIError(status, body)
+	}
+	return nil
+}
+
+// IncorporateProposals calls POST /api/v1/documents/{id}/incorporate.
+func (c *Client) IncorporateProposals(ctx context.Context, docID string, req IncorporateRequest) (*PublishResponse, error) {
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, fmt.Errorf("marshal incorporate request: %w", err)
+	}
+	path := "/api/v1/documents/" + url.PathEscape(docID) + "/incorporate"
+	body, _, status, err := c.do(ctx, http.MethodPost, path, bytes.NewReader(payload), "application/json", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	return parsePublishResponse(body)
 }
 
 func versionPath(id, version string) string {

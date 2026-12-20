@@ -33,6 +33,20 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	mux.HandleFunc("GET /api/v1/documents/doc-42/versions/latest/ast", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"type":"document","title":"MCP Test Doc"}`))
 	})
+	mux.HandleFunc("GET /api/v1/documents/doc-42/annotations", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"annotations":[{"id":"ann-1","node_id":"s1","kind":"definition","term":"MCP","body":"Model Context Protocol","status":"open"}]}`))
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-42/annotations", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"annotation":{"id":"ann-2","node_id":"s1","kind":"comment","body":"Nice section","status":"open"}}`))
+	})
+	mux.HandleFunc("PATCH /api/v1/documents/doc-42/annotations/ann-2", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"annotation":{"id":"ann-2","node_id":"s1","kind":"comment","body":"Nice section","status":"accepted"}}`))
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-42/incorporate", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"document":{"id":"doc-42","title":"MCP Test Doc","visibility":"shared","latest_version":2},"version":{"version":2}}`))
+	})
 
 	httpSrv := httptest.NewServer(mux)
 	defer httpSrv.Close()
@@ -65,6 +79,34 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 			"name":      "alexandria_get_ast",
 			"arguments": map[string]any{"id": "doc-42"},
 		}),
+		mustMarshalRPC(9, "tools/call", map[string]any{
+			"name":      "alexandria_list_annotations",
+			"arguments": map[string]any{"id": "doc-42", "status": "open"},
+		}),
+		mustMarshalRPC(10, "tools/call", map[string]any{
+			"name": "alexandria_create_annotation",
+			"arguments": map[string]any{
+				"id":      "doc-42",
+				"node_id": "s1",
+				"kind":    "comment",
+				"body":    "Nice section",
+			},
+		}),
+		mustMarshalRPC(11, "tools/call", map[string]any{
+			"name": "alexandria_review_annotation",
+			"arguments": map[string]any{
+				"id":            "doc-42",
+				"annotation_id": "ann-2",
+				"status":        "accepted",
+			},
+		}),
+		mustMarshalRPC(12, "tools/call", map[string]any{
+			"name": "alexandria_incorporate_proposals",
+			"arguments": map[string]any{
+				"id":             "doc-42",
+				"annotation_ids": []string{"ann-2"},
+			},
+		}),
 	}
 
 	in := strings.NewReader(strings.Join(requests, "\n") + "\n")
@@ -80,9 +122,9 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	}
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	// 8 responses (notification produces no response)
-	if len(lines) != 8 {
-		t.Fatalf("expected 8 JSON-RPC response lines, got %d:\n%s", len(lines), out.String())
+	// 12 responses (notification produces no response)
+	if len(lines) != 12 {
+		t.Fatalf("expected 12 JSON-RPC response lines, got %d:\n%s", len(lines), out.String())
 	}
 
 	// Verify initialize response
@@ -103,7 +145,7 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 		t.Errorf("missing tools capability: %+v", initResp.Result.Capabilities)
 	}
 
-	// Verify tools/list contains all 8 tools
+	// Verify tools/list contains all 12 tools
 	var listResp struct {
 		Result struct {
 			Tools []toolDefinition `json:"tools"`
@@ -112,12 +154,12 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[2]), &listResp); err != nil {
 		t.Fatalf("parse tools/list response: %v", err)
 	}
-	if len(listResp.Result.Tools) != 8 {
-		t.Fatalf("expected 8 tools, got %d", len(listResp.Result.Tools))
+	if len(listResp.Result.Tools) != 12 {
+		t.Fatalf("expected 12 tools, got %d", len(listResp.Result.Tools))
 	}
 
-	// Verify publish, list, get_source, get_manifest, get_ast all succeed & frame untrusted data
-	for idx, label := range []string{"publish", "list", "get_source", "get_manifest", "get_ast"} {
+	// Verify publish, list, get_source, get_manifest, get_ast, and V2 annotation/incorporate tools succeed & frame untrusted data
+	for idx, label := range []string{"publish", "list", "get_source", "get_manifest", "get_ast", "list_annotations", "create_annotation", "review_annotation", "incorporate_proposals"} {
 		line := lines[3+idx]
 		var resp struct {
 			Result callToolResult `json:"result"`

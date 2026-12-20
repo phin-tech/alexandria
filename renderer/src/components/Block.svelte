@@ -16,15 +16,17 @@
     block,
     depth = 2,
     assetBaseUrl = '',
+    registerMermaidSlot,
   }: {
     block: BlockNode;
     depth?: number;
     assetBaseUrl?: string;
+    registerMermaidSlot?: (source: string) => string | null;
   } = $props();
 </script>
 
 {#if block.type === 'section'}
-  <Section section={block} depth={depth + 1} {assetBaseUrl} />
+  <Section section={block} depth={depth + 1} {assetBaseUrl} {registerMermaidSlot} />
 {:else if block.type === 'paragraph'}
   <p class="doc-paragraph" id={block.id} data-node-id={block.id}>
     <Inline nodes={block.children} />
@@ -36,7 +38,7 @@
 {:else if block.type === 'code'}
   <CodeBlock {block} />
 {:else if block.type === 'figure'}
-  <Figure {block} {assetBaseUrl} />
+  <Figure {block} {assetBaseUrl} {registerMermaidSlot} />
 {:else if block.type === 'table'}
   <Table {block} />
 {:else if block.type === 'chart'}

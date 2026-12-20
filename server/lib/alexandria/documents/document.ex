@@ -20,6 +20,8 @@ defmodule Alexandria.Documents.Document do
     field :status, :string, default: "published"
 
     has_many :versions, Alexandria.Documents.DocumentVersion
+    has_many :collaborators, Alexandria.Documents.DocumentCollaborator
+    has_many :annotations, Alexandria.Documents.Annotation
 
     timestamps(type: :utc_datetime_usec)
   end

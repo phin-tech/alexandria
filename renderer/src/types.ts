@@ -226,9 +226,20 @@ export interface Manifest {
   [key: string]: unknown;
 }
 
+export interface ReaderHeaderOptions {
+  back_url?: string | null;
+  annotations_url?: string | null;
+  version?: number | null;
+  visibility?: 'private' | 'shared' | string | null;
+  status?: string | null;
+  annotations_count?: number | null;
+  provenance_label?: string | null;
+}
+
 export interface RenderOptions {
   asset_base_url?: string;
   interactive?: boolean;
+  reader_header?: ReaderHeaderOptions | null;
 }
 
 export interface RenderInput {

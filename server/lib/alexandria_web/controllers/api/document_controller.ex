@@ -1,16 +1,20 @@
 defmodule AlexandriaWeb.API.DocumentController do
   use AlexandriaWeb, :controller
 
+  alias Alexandria.Annotations
   alias Alexandria.Documents
   alias Alexandria.Publishing
+  alias Alexandria.Renderer
   alias Alexandria.XML.Validator
   alias AlexandriaWeb.API.Presenters
 
   @rendered_csp "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: http:; frame-ancestors 'self'"
 
   def index(conn, params) do
-    docs = Documents.list_accessible(conn.assigns[:current_user], params)
-    json(conn, %{documents: Enum.map(docs, &Presenters.document/1)})
+    user = conn.assigns[:current_user]
+    docs = Documents.list_accessible(user, params)
+    roles = Documents.roles_for_documents(user, docs)
+    json(conn, %{documents: Enum.map(docs, fn d -> Presenters.document(d, Map.get(roles, d.id)) end)})
   end
 
   def create(conn, params) do
@@ -22,7 +26,7 @@ defmodule AlexandriaWeb.API.DocumentController do
         conn
         |> put_status(:created)
         |> json(%{
-          document: Presenters.document(doc),
+          document: Presenters.document(doc, :author),
           version: Presenters.version(version),
           manifest: manifest
         })
@@ -50,29 +54,36 @@ defmodule AlexandriaWeb.API.DocumentController do
   end
 
   def show(conn, %{"id" => id}) do
-    with_readable_document(conn, id, fn doc ->
-      latest = Documents.get_version(doc, "latest")
+    case Documents.authorize_role(conn.assigns[:current_user], id, :read) do
+      {:ok, doc, role} ->
+        latest = Documents.get_version(doc, "latest")
 
-      json(conn, %{
-        document: Presenters.document(doc),
-        latest_version: if(latest, do: Presenters.version(latest), else: nil)
-      })
-    end)
+        json(conn, %{
+          document: Presenters.document(doc, role),
+          latest_version: if(latest, do: Presenters.version(latest), else: nil)
+        })
+
+      {:error, :not_found} ->
+        not_found(conn, "Document not found")
+
+      {:error, :forbidden} ->
+        forbidden(conn)
+    end
   end
 
   def update(conn, %{"id" => id} = params) do
     user = conn.assigns.current_user
 
-    case Documents.authorize_write(user, id) do
-      {:ok, doc} ->
+    case Documents.authorize_role(user, id, :manage) do
+      {:ok, doc, role} ->
         case params["visibility"] do
           nil ->
-            json(conn, %{document: Presenters.document(doc)})
+            json(conn, %{document: Presenters.document(doc, role)})
 
           visibility ->
             case Documents.update_visibility(doc, visibility) do
               {:ok, updated} ->
-                json(conn, %{document: Presenters.document(updated)})
+                json(conn, %{document: Presenters.document(updated, role)})
 
               {:error, cs} ->
                 conn
@@ -102,8 +113,8 @@ defmodule AlexandriaWeb.API.DocumentController do
   def create_version(conn, %{"id" => id} = params) do
     user = conn.assigns.current_user
 
-    case Documents.authorize_write(user, id) do
-      {:ok, doc} ->
+    case Documents.authorize_role(user, id, :edit) do
+      {:ok, doc, role} ->
         attrs = normalize_publish_params(params)
 
         case Publishing.publish_version(user, doc, attrs) do
@@ -111,7 +122,7 @@ defmodule AlexandriaWeb.API.DocumentController do
             conn
             |> put_status(:created)
             |> json(%{
-              document: Presenters.document(updated_doc),
+              document: Presenters.document(updated_doc, role),
               version: Presenters.version(version),
               manifest: manifest
             })
@@ -167,14 +178,67 @@ defmodule AlexandriaWeb.API.DocumentController do
     end)
   end
 
-  def rendered(conn, %{"id" => id, "version" => ver}) do
-    with_readable_version(conn, id, ver, fn _doc, version ->
-      serve_artifact(conn, version.rendered_key, "text/html; charset=utf-8", [
-        {"content-security-policy", @rendered_csp},
-        {"x-content-type-options", "nosniff"},
-        {"referrer-policy", "no-referrer"}
-      ])
+  def rendered(conn, %{"id" => id, "version" => ver} = params) do
+    with_readable_version(conn, id, ver, fn doc, version ->
+      if params["reader"] == "1" do
+        render_with_reader_header(conn, doc, version)
+      else
+        serve_artifact(conn, version.rendered_key, "text/html; charset=utf-8", [
+          {"content-security-policy", @rendered_csp},
+          {"x-content-type-options", "nosniff"},
+          {"referrer-policy", "no-referrer"}
+        ])
+      end
     end)
+  end
+
+  defp render_with_reader_header(conn, doc, version) do
+    with {:ok, ast_json} <- Documents.read_artifact(version.ast_key),
+         {:ok, ast} <- Jason.decode(ast_json),
+         {:ok, manifest_json} <- Documents.read_artifact(version.manifest_key),
+         {:ok, manifest} <- Jason.decode(manifest_json) do
+      pub_id = Documents.public_id(doc)
+      asset_base_url = "/api/v1/documents/#{doc.id}/versions/#{version.version}/assets/"
+      prov = version.provenance || %{}
+      prov_label = prov["agent"] || prov["harness"]
+
+      reader_header = %{
+        "back_url" => "/documents/#{pub_id}",
+        "annotations_url" => "/documents/#{pub_id}#annotations",
+        "version" => version.version,
+        "visibility" => doc.visibility,
+        "status" => version.status,
+        "annotations_count" => Annotations.count_open(doc),
+        "provenance_label" => prov_label
+      }
+
+      case Renderer.render(ast, manifest,
+             asset_base_url: asset_base_url,
+             interactive: false,
+             reader_header: reader_header
+           ) do
+        {:ok, html} ->
+          conn
+          |> put_resp_header("content-security-policy", @rendered_csp)
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_header("referrer-policy", "no-referrer")
+          |> put_resp_header("content-type", "text/html; charset=utf-8")
+          |> send_resp(:ok, html)
+
+        {:error, reason} ->
+          conn
+          |> put_status(:internal_server_error)
+          |> json(%{error: "render_failed", message: format_render_error(reason)})
+      end
+    else
+      {:error, :not_found} ->
+        not_found(conn, "Artifact not found in storage")
+
+      {:error, reason} ->
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "render_failed", message: inspect(reason)})
+    end
   end
 
   def manifest(conn, %{"id" => id, "version" => ver}) do

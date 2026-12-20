@@ -150,6 +150,7 @@ type Document struct {
 	Subtitle      string   `json:"subtitle,omitempty"`
 	Summary       string   `json:"summary,omitempty"`
 	Visibility    string   `json:"visibility"`
+	MyRole        string   `json:"my_role,omitempty"`
 	Tags          []string `json:"tags,omitempty"`
 	OwnerID       string   `json:"owner_id,omitempty"`
 	OwnerEmail    string   `json:"owner_email,omitempty"`
@@ -209,4 +210,93 @@ type PublishResponse struct {
 type AssetResponse struct {
 	Data        []byte
 	ContentType string
+}
+
+// Collaborator represents a user with a role on a document.
+type Collaborator struct {
+	UserID  string `json:"user_id"`
+	Email   string `json:"email"`
+	Name    string `json:"name,omitempty"`
+	Role    string `json:"role"`
+	IsOwner bool   `json:"is_owner,omitempty"`
+	AddedAt string `json:"added_at,omitempty"`
+}
+
+// CollaboratorsResponse is returned by GET /api/v1/documents/{id}/collaborators.
+type CollaboratorsResponse struct {
+	Owner         *Collaborator  `json:"owner,omitempty"`
+	Collaborators []Collaborator `json:"collaborators"`
+}
+
+// AnnotationOrigin captures optional agent/model provenance for an annotation.
+type AnnotationOrigin struct {
+	Agent      string `json:"agent,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Harness    string `json:"harness,omitempty"`
+	SessionRef string `json:"session_ref,omitempty"`
+}
+
+// Annotation represents a comment or proposal anchored to a document node.
+type Annotation struct {
+	ID              string            `json:"id"`
+	DocumentID      string            `json:"document_id,omitempty"`
+	Version             int               `json:"version,omitempty"`
+	VersionNumber       int               `json:"version_number,omitempty"`
+	NodeID          string            `json:"node_id"`
+	AnchorQuote     string            `json:"anchor_quote,omitempty"`
+	Kind            string            `json:"kind"`
+	Term            string            `json:"term,omitempty"`
+	Title           string            `json:"title,omitempty"`
+	Body            string            `json:"body"`
+	Status          string            `json:"status"`
+	ResolutionBody  string            `json:"resolution_body,omitempty"`
+	ResolutionTerm  string            `json:"resolution_term,omitempty"`
+	ResolutionTitle string            `json:"resolution_title,omitempty"`
+	ReviewerNote    string            `json:"reviewer_note,omitempty"`
+	ReviewerID      string            `json:"reviewer_id,omitempty"`
+	ReviewerEmail   string            `json:"reviewer_email,omitempty"`
+	ReviewedAt      string            `json:"reviewed_at,omitempty"`
+	AuthorID        string            `json:"author_id,omitempty"`
+	AuthorEmail     string            `json:"author_email,omitempty"`
+	AuthorName      string            `json:"author_name,omitempty"`
+	Origin          *AnnotationOrigin `json:"origin,omitempty"`
+	IncorporatedVersion int               `json:"incorporated_version,omitempty"`
+	CreatedAt       string            `json:"created_at,omitempty"`
+	UpdatedAt       string            `json:"updated_at,omitempty"`
+	InsertedAt      string            `json:"inserted_at,omitempty"`
+}
+
+// ListAnnotationsOptions specifies query filters for GET /api/v1/documents/{id}/annotations.
+type ListAnnotationsOptions struct {
+	Status  string
+	Kind    string
+	NodeID  string
+	Version int
+}
+
+// CreateAnnotationRequest is the payload for POST /api/v1/documents/{id}/annotations.
+type CreateAnnotationRequest struct {
+	NodeID      string            `json:"node_id"`
+	Version     int               `json:"version,omitempty"`
+	AnchorQuote string            `json:"anchor_quote,omitempty"`
+	Kind        string            `json:"kind"`
+	Term        string            `json:"term,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Body        string            `json:"body"`
+	Origin      *AnnotationOrigin `json:"origin,omitempty"`
+}
+
+// ReviewAnnotationRequest is the payload for PATCH /api/v1/documents/{id}/annotations/{annotation_id}.
+type ReviewAnnotationRequest struct {
+	Status          string `json:"status"`
+	ResolutionBody  string `json:"resolution_body,omitempty"`
+	ResolutionTerm  string `json:"resolution_term,omitempty"`
+	ResolutionTitle string `json:"resolution_title,omitempty"`
+	ReviewerNote    string `json:"reviewer_note,omitempty"`
+}
+
+// IncorporateRequest is the payload for POST /api/v1/documents/{id}/incorporate.
+type IncorporateRequest struct {
+	AnnotationIDs []string        `json:"annotation_ids,omitempty"`
+	Provenance    json.RawMessage `json:"provenance,omitempty"`
 }

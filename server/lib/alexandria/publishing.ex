@@ -7,11 +7,13 @@ defmodule Alexandria.Publishing do
   import Ecto.Query
 
   alias Alexandria.Accounts.User
-  alias Alexandria.Documents.{Document, DocumentAsset, DocumentVersion}
+  alias Alexandria.Annotations
+  alias Alexandria.Documents
+  alias Alexandria.Documents.{Annotation, Document, DocumentAsset, DocumentVersion}
   alias Alexandria.Renderer
   alias Alexandria.Repo
   alias Alexandria.Storage
-  alias Alexandria.XML.Validator
+  alias Alexandria.XML.{Incorporator, Validator}
 
   @max_asset_bytes 10 * 1024 * 1024
   @allowed_content_types ~w(
@@ -73,43 +75,126 @@ defmodule Alexandria.Publishing do
   Publishes a new immutable version of an existing document.
   """
   def publish_version(%User{} = user, %Document{} = doc, attrs) when is_map(attrs) do
-    if doc.owner_id != user.id do
+    if not Documents.can_edit?(user, doc) do
       {:error, :forbidden}
     else
-      xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
-      raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
-      raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
-      raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+      do_publish_version(user, doc, attrs, [])
+    end
+  end
 
-      with {:ok, validated} <- Validator.validate(xml),
-           {:ok, provenance} <- normalize_provenance(raw_provenance),
-           {:ok, context} <- normalize_context(raw_context),
-           {:ok, assets} <- normalize_assets(raw_assets) do
-        now = DateTime.utc_now()
-        version_id = Ecto.UUID.generate()
+  @doc """
+  Incorporates eligible accepted/revised proposals (`definition`, `footnote`, `revision`)
+  into the latest version XML, re-validates, renders a new immutable version `N+1`, and
+  stamps `incorporated_version: N+1` on those proposals inside the version transaction.
+  """
+  def incorporate_proposals(%User{} = user, %Document{} = doc, opts \\ %{}) do
+    opts = if is_map(opts), do: opts, else: %{}
 
-        # Reserve version number atomically using row lock, then build/store artifacts.
-        # Compute next_version cleanly inside transaction? Wait: rendering outside the
-        # DB transaction avoids holding row locks during Node subprocess execution!
-        # We compute candidate version = latest_version + 1, render & store, then verify
-        # inside the locked transaction and return :conflict if another publish raced.
-        version_num = doc.latest_version + 1
+    if not Documents.can_edit?(user, doc) do
+      {:error, :forbidden}
+    else
+      annotation_ids = Map.get(opts, "annotation_ids") || Map.get(opts, :annotation_ids)
+      extra_provenance = Map.get(opts, "provenance") || Map.get(opts, :provenance)
 
-        with {:ok, artifacts} <-
-               build_and_store_artifacts(
-                 doc.id,
-                 version_num,
-                 xml,
-                 validated,
-                 doc.visibility,
-                 provenance,
-                 context,
-                 assets,
-                 user,
-                 now
-               ) do
-          persist_new_version(doc, version_id, version_num, user, validated, artifacts, provenance, context, assets, now)
+      proposals = Annotations.list_incorporatable(doc, annotation_ids)
+
+      if proposals == [] do
+        {:error, :no_proposals}
+      else
+        case Documents.get_version(doc, "latest") do
+          nil ->
+            {:error, :no_version}
+
+          latest_version ->
+            with {:ok, xml} <- Documents.read_artifact(latest_version.xml_key),
+                 {:ok, updated_xml, applied} <- Incorporator.apply_proposals(xml, proposals) do
+              if applied == [] do
+                {:error, :no_proposals}
+              else
+                provenance =
+                  case extra_provenance do
+                    p when is_map(p) and map_size(p) > 0 -> p
+                    _ -> %{"notes" => "Incorporated #{length(applied)} accepted proposal(s) from v#{latest_version.version}"}
+                  end
+
+                proposal_context =
+                  Enum.map(proposals, fn p ->
+                    label_kind = String.capitalize(p.kind)
+                    term_part = if p.resolution_term || p.term, do: ": #{p.resolution_term || p.term}", else: ""
+                    body_text = p.resolution_body || p.body || ""
+
+                    %{
+                      "label" => "Incorporated #{label_kind}#{term_part} (anchor #{p.node_id})",
+                      "kind" => "note",
+                      "content" => String.slice(body_text, 0, 500)
+                    }
+                  end)
+
+                merged_context = (latest_version.context || []) ++ proposal_context
+
+                attrs = %{
+                  "xml" => updated_xml,
+                  "provenance" => provenance,
+                  "context" => merged_context,
+                  "assets" => []
+                }
+
+                applied_ids = Enum.map(applied, & &1.proposal_id)
+
+                case do_publish_version(user, doc, attrs, applied_ids) do
+                  {:ok, result} ->
+                    {:ok, Map.put(result, :incorporated, applied)}
+
+                  err ->
+                    err
+                end
+              end
+            end
         end
+      end
+    end
+  end
+
+  defp do_publish_version(user, doc, attrs, incorporated_ids) do
+    xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+    raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+
+    with {:ok, validated} <- Validator.validate(xml),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context),
+         {:ok, assets} <- normalize_assets(raw_assets) do
+      now = DateTime.utc_now()
+      version_id = Ecto.UUID.generate()
+      version_num = doc.latest_version + 1
+
+      with {:ok, artifacts} <-
+             build_and_store_artifacts(
+               doc.id,
+               version_num,
+               xml,
+               validated,
+               doc.visibility,
+               provenance,
+               context,
+               assets,
+               user,
+               now
+             ) do
+        persist_new_version(
+          doc,
+          version_id,
+          version_num,
+          user,
+          validated,
+          artifacts,
+          provenance,
+          context,
+          assets,
+          now,
+          incorporated_ids
+        )
       end
     end
   end
@@ -293,7 +378,7 @@ defmodule Alexandria.Publishing do
     end
   end
 
-  defp persist_new_version(doc, version_id, version_num, user, validated, artifacts, provenance, context, _assets, now) do
+  defp persist_new_version(doc, version_id, version_num, user, validated, artifacts, provenance, context, _assets, now, incorporated_ids) do
     ast = validated.ast
 
     Repo.transaction(fn ->
@@ -319,6 +404,13 @@ defmodule Alexandria.Publishing do
           latest_version: version_num
         })
         |> Repo.update!()
+
+      if incorporated_ids != [] do
+        from(a in Annotation,
+          where: a.document_id == ^locked.id and a.id in ^incorporated_ids and is_nil(a.incorporated_version)
+        )
+        |> Repo.update_all(set: [incorporated_version: version_num, updated_at: now])
+      end
 
       %{document: updated_doc, version: version, manifest: artifacts.manifest}
     end)

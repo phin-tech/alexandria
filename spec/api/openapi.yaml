@@ -242,6 +242,122 @@ paths:
       summary: Retrieve a published asset belonging to a specific version
       responses:
         "200": { description: Asset bytes with validated Content-Type }
+  /api/v1/documents/{id}/collaborators:
+    get:
+      summary: List collaborators and their roles (author, editor, commenter, viewer)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { description: Owner plus collaborator list with roles }
+    post:
+      summary: Add or update a collaborator role (author only)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [author, editor, commenter, viewer] }
+      responses:
+        "201": { description: Collaborator added or updated }
+  /api/v1/documents/{id}/collaborators/{user_id}:
+    delete:
+      summary: Remove a collaborator (author only; owner cannot be removed)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Collaborator removed }
+  /api/v1/documents/{id}/annotations:
+    get:
+      summary: List annotations and proposals anchored to document nodes
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, accepted, revised, rejected] }
+        - name: kind
+          in: query
+          schema: { type: string, enum: [comment, definition, footnote, revision] }
+        - name: node_id
+          in: query
+          schema: { type: string }
+        - name: version
+          in: query
+          schema: { type: integer }
+      responses:
+        "200": { description: Annotations list (untrusted data) }
+    post:
+      summary: Create an annotation or proposal (author, editor, or commenter)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [node_id, kind, body]
+              properties:
+                node_id: { type: string }
+                version: { type: integer }
+                anchor_quote: { type: string }
+                kind: { type: string, enum: [comment, definition, footnote, revision] }
+                term: { type: string, description: Required when kind=definition }
+                title: { type: string, description: Optional heading for footnotes/revisions }
+                body: { type: string }
+                origin:
+                  type: object
+                  properties:
+                    agent: { type: string }
+                    model: { type: string }
+                    harness: { type: string }
+                    session_ref: { type: string }
+      responses:
+        "201": { description: Annotation/proposal created }
+        "403": { description: Viewer or unauthorized cannot annotate }
+  /api/v1/documents/{id}/annotations/{annotation_id}:
+    patch:
+      summary: Review a proposal (accept, revise, or reject — author or editor only)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, accepted, revised, rejected] }
+                resolution_body: { type: string }
+                resolution_term: { type: string }
+                resolution_title: { type: string }
+                reviewer_note: { type: string }
+      responses:
+        "200": { description: Updated annotation/proposal }
+        "403": { description: Only author or editor can review proposals }
+    delete:
+      summary: Delete an annotation (its creator, author, or editor)
+      security: [{ bearerAuth: [] }]
+      responses:
+        "204": { description: Annotation deleted }
+  /api/v1/documents/{id}/incorporate:
+    post:
+      summary: Incorporate accepted/revised proposals into a new immutable version (author or editor)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                annotation_ids:
+                  type: array
+                  items: { type: string }
+                provenance: { type: object }
+      responses:
+        "201": { description: New immutable version published with accepted proposals incorporated }
+        "422": { description: No eligible accepted/revised proposals or validation failed }
 components:
   securitySchemes:
     bearerAuth:

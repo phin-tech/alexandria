@@ -2,6 +2,7 @@
   import type { DocumentAST, Manifest, RenderOptions, Section as SectionNode } from '../types';
   import { safeFragmentHref } from '../sanitize';
   import Inline from './Inline.svelte';
+  import ReaderHeader from './ReaderHeader.svelte';
   import Section from './Section.svelte';
   import References from './References.svelte';
 
@@ -9,10 +10,12 @@
     ast,
     manifest = null,
     options = {},
+    registerMermaidSlot,
   }: {
     ast: DocumentAST;
     manifest?: Manifest | null;
     options?: RenderOptions;
+    registerMermaidSlot?: (source: string) => string | null;
   } = $props();
 
   interface TocEntry {
@@ -33,6 +36,7 @@
 
   const toc = $derived(extractToc(ast.sections));
   const assetBaseUrl = $derived(options.asset_base_url ?? '');
+  const readerHeader = $derived(options.reader_header ?? null);
   const hasAuthors = $derived(Boolean(ast.meta?.authors && ast.meta.authors.length > 0));
   const hasTags = $derived(Boolean(ast.meta?.tags && ast.meta.tags.length > 0));
   const hasCreated = $derived(Boolean(ast.meta?.created));
@@ -64,6 +68,10 @@
     {/each}
   </ul>
 {/snippet}
+
+{#if readerHeader}
+  <ReaderHeader header={readerHeader} />
+{/if}
 
 <article class="document" id={ast.id} data-node-id={ast.id} data-ast-version={ast.version}>
   <header class="doc-header">
@@ -135,7 +143,7 @@
 
   <main class="doc-body">
     {#each ast.sections as section}
-      <Section {section} depth={2} {assetBaseUrl} />
+      <Section {section} depth={2} {assetBaseUrl} {registerMermaidSlot} />
     {/each}
 
     {#if ast.references && ast.references.length > 0}

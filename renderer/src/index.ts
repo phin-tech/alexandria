@@ -1,6 +1,8 @@
 export { renderDocument, CONTENT_SECURITY_POLICY } from './render';
+export { renderMermaidSafe, sanitizeMermaidSvg } from './mermaid';
 export {
   sanitizeHref,
+  sanitizeHeaderHref,
   sanitizeAssetSrc,
   sanitizeLanguageClass,
   safeFragmentHref,
@@ -43,6 +45,7 @@ export type {
   Quote,
   Manifest,
   ManifestProvenance,
+  ReaderHeaderOptions,
   RenderOptions,
   RenderInput,
   RenderResult,

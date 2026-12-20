@@ -204,3 +204,146 @@ func TestClientRoundTrip(t *testing.T) {
 		t.Fatalf("expected 404 APIError, got %v", err)
 	}
 }
+
+func TestClientV2CollaborationAndAnnotations(t *testing.T) {
+	var (
+		seenReaderQuery string
+		seenCollabBody  map[string]string
+		seenAnnotQuery  string
+		seenAnnotReq    CreateAnnotationRequest
+		seenReviewReq   ReviewAnnotationRequest
+		seenIncorpReq   IncorporateRequest
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/documents/doc-2/versions/latest/rendered", func(w http.ResponseWriter, r *http.Request) {
+		seenReaderQuery = r.URL.Query().Get("reader")
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<!doctype html><header>Reader</header><h1>Doc 2</h1>`))
+	})
+	mux.HandleFunc("GET /api/v1/documents/doc-2", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":"doc-2","title":"Doc 2","visibility":"shared","my_role":"editor","latest_version":1}`))
+	})
+	mux.HandleFunc("GET /api/v1/documents/doc-2/collaborators", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"owner":{"user_id":"u1","email":"owner@example.com","role":"author","is_owner":true},"collaborators":[{"user_id":"u2","email":"ed@example.com","name":"Ed","role":"editor"}]}`))
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-2/collaborators", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seenCollabBody)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"collaborator":{"user_id":"u3","email":"c@example.com","role":"commenter"}}`))
+	})
+	mux.HandleFunc("DELETE /api/v1/documents/doc-2/collaborators/u3", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /api/v1/documents/doc-2/annotations", func(w http.ResponseWriter, r *http.Request) {
+		seenAnnotQuery = r.URL.RawQuery
+		_, _ = w.Write([]byte(`{"annotations":[{"id":"ann-1","node_id":"p1","kind":"definition","term":"mTLS","body":"Mutual TLS","status":"open","version":1}]}`))
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-2/annotations", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seenAnnotReq)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"annotation":{"id":"ann-2","node_id":"p1","kind":"definition","term":"mTLS","body":"Mutual TLS","status":"open","version":1,"origin":{"agent":"helper","model":"gpt-5"}}}`))
+	})
+	mux.HandleFunc("PATCH /api/v1/documents/doc-2/annotations/ann-2", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seenReviewReq)
+		_, _ = w.Write([]byte(`{"annotation":{"id":"ann-2","node_id":"p1","kind":"definition","term":"mTLS","body":"Mutual TLS","status":"revised","resolution_body":"Mutual TLS auth","reviewer_note":"Tightened"}}`))
+	})
+	mux.HandleFunc("DELETE /api/v1/documents/doc-2/annotations/ann-2", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-2/incorporate", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seenIncorpReq)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"document":{"id":"doc-2","title":"Doc 2","visibility":"shared","latest_version":2},"version":{"version":2}}`))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	ctx := context.Background()
+	c := New(srv.URL, WithToken("tok-v2"))
+
+	// MyRole on Document
+	doc, err := c.GetDocument(ctx, "doc-2")
+	if err != nil || doc.MyRole != "editor" {
+		t.Fatalf("GetDocument MyRole failed: %v %+v", err, doc)
+	}
+
+	// GetRenderedWithOptions reader=true
+	html, err := c.GetRenderedWithOptions(ctx, "doc-2", "latest", true)
+	if err != nil || !strings.Contains(html, "Reader") || seenReaderQuery != "1" {
+		t.Fatalf("GetRenderedWithOptions reader=true failed: %v query=%q html=%q", err, seenReaderQuery, html)
+	}
+
+	// GetRendered keeps default reader=false
+	_, err = c.GetRendered(ctx, "doc-2", "latest")
+	if err != nil || seenReaderQuery != "" {
+		t.Fatalf("GetRendered default should omit reader param: %v query=%q", err, seenReaderQuery)
+	}
+
+	// Collaborators CRUD
+	collabs, err := c.ListCollaborators(ctx, "doc-2")
+	if err != nil || collabs.Owner == nil || collabs.Owner.UserID != "u1" || len(collabs.Collaborators) != 1 {
+		t.Fatalf("ListCollaborators failed: %v %+v", err, collabs)
+	}
+	col, err := c.SetCollaborator(ctx, "doc-2", "c@example.com", "commenter")
+	if err != nil || col.UserID != "u3" || col.Role != "commenter" {
+		t.Fatalf("SetCollaborator failed: %v %+v", err, col)
+	}
+	if seenCollabBody["email"] != "c@example.com" || seenCollabBody["role"] != "commenter" {
+		t.Errorf("unexpected SetCollaborator payload: %+v", seenCollabBody)
+	}
+	if err := c.RemoveCollaborator(ctx, "doc-2", "u3"); err != nil {
+		t.Fatalf("RemoveCollaborator failed: %v", err)
+	}
+
+	// Annotations CRUD + Review + Incorporate
+	anns, err := c.ListAnnotations(ctx, "doc-2", ListAnnotationsOptions{
+		Status:  "open",
+		Kind:    "definition",
+		NodeID:  "p1",
+		Version: 1,
+	})
+	if err != nil || len(anns) != 1 || anns[0].ID != "ann-1" {
+		t.Fatalf("ListAnnotations failed: %v %+v", err, anns)
+	}
+	for _, want := range []string{"status=open", "kind=definition", "node_id=p1", "version=1"} {
+		if !strings.Contains(seenAnnotQuery, want) {
+			t.Errorf("expected query %q in %q", want, seenAnnotQuery)
+		}
+	}
+
+	created, err := c.CreateAnnotation(ctx, "doc-2", CreateAnnotationRequest{
+		NodeID:      "p1",
+		Version:     1,
+		AnchorQuote: "mTLS",
+		Kind:        "definition",
+		Term:        "mTLS",
+		Body:        "Mutual TLS",
+		Origin:      &AnnotationOrigin{Agent: "helper", Model: "gpt-5"},
+	})
+	if err != nil || created.ID != "ann-2" || seenAnnotReq.Origin == nil || seenAnnotReq.Origin.Agent != "helper" {
+		t.Fatalf("CreateAnnotation failed: %v %+v req=%+v", err, created, seenAnnotReq)
+	}
+
+	reviewed, err := c.ReviewAnnotation(ctx, "doc-2", "ann-2", ReviewAnnotationRequest{
+		Status:         "revised",
+		ResolutionBody: "Mutual TLS auth",
+		ReviewerNote:   "Tightened",
+	})
+	if err != nil || reviewed.Status != "revised" || seenReviewReq.ReviewerNote != "Tightened" {
+		t.Fatalf("ReviewAnnotation failed: %v %+v req=%+v", err, reviewed, seenReviewReq)
+	}
+
+	pub, err := c.IncorporateProposals(ctx, "doc-2", IncorporateRequest{
+		AnnotationIDs: []string{"ann-2"},
+		Provenance:    json.RawMessage(`{"agent":"editor"}`),
+	})
+	if err != nil || pub.Version.Version != 2 || len(seenIncorpReq.AnnotationIDs) != 1 || seenIncorpReq.AnnotationIDs[0] != "ann-2" {
+		t.Fatalf("IncorporateProposals failed: %v %+v req=%+v", err, pub, seenIncorpReq)
+	}
+
+	if err := c.DeleteAnnotation(ctx, "doc-2", "ann-2"); err != nil {
+		t.Fatalf("DeleteAnnotation failed: %v", err)
+	}
+}

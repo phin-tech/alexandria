@@ -108,6 +108,36 @@
         this._cleanup?.();
       },
     },
+
+    DiagramPin: {
+      mounted() {
+        const canComment = this.el.dataset.canComment === "true";
+        if (!canComment) return;
+
+        const onClick = (e) => {
+          // Ignore clicks on existing pin markers or the corner "+ Comment" button
+          if (e.target.closest("button")) return;
+          const rect = this.el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) return;
+
+          const x = Math.round(((e.clientX - rect.left) / rect.width) * 100);
+          const y = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+          const clampedX = Math.max(4, Math.min(96, x));
+          const clampedY = Math.max(6, Math.min(94, y));
+
+          this.pushEvent("open_selection_composer", {
+            node_id: this.el.dataset.nodeId,
+            quote: `Diagram pin (${clampedX}%, ${clampedY}%)`,
+          });
+        };
+
+        this.el.addEventListener("click", onClick);
+        this._cleanup = () => this.el.removeEventListener("click", onClick);
+      },
+      destroyed() {
+        this._cleanup?.();
+      },
+    },
   };
 
   const liveSocket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {

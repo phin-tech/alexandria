@@ -406,6 +406,8 @@ defmodule AlexandriaWeb.ReaderComponents do
               version_num={@version_num}
               asset_base={@asset_base}
               glossary={@glossary}
+              threads={Map.get(@threads_by_node, child["id"], [])}
+              can_comment={@can_comment}
             />
           </.margin_wrapper>
         <% end %>
@@ -671,6 +673,8 @@ defmodule AlexandriaWeb.ReaderComponents do
   attr :version_num, :integer, required: true
   attr :asset_base, :string, required: true
   attr :glossary, :map, required: true
+  attr :threads, :list, default: []
+  attr :can_comment, :boolean, default: false
 
   def block_node(%{block: %{"type" => "paragraph"}} = assigns) do
     ~H"""
@@ -728,20 +732,53 @@ defmodule AlexandriaWeb.ReaderComponents do
   def block_node(%{block: %{"type" => "figure"}} = assigns) do
     diagram = assigns.block["diagram"]
     img_src = safe_asset_src(assigns.block["src"], assigns.asset_base)
-    assigns = assigns |> assign(:diagram, diagram) |> assign(:img_src, img_src)
+    pins = extract_diagram_pins(assigns.threads)
+
+    assigns =
+      assigns
+      |> assign(:diagram, diagram)
+      |> assign(:img_src, img_src)
+      |> assign(:pins, pins)
 
     ~H"""
     <figure class="r-figure" id={@block["id"]} data-node-id={@block["id"]}>
       <img :if={@img_src} src={@img_src} alt={@block["alt"]} class="r-figure-img" loading="lazy" />
       <%= if @diagram do %>
         <%= if @diagram["format"] == "mermaid" do %>
-          <div class="r-mermaid-wrap">
+          <div
+            class={"r-mermaid-wrap #{if @can_comment, do: "r-mermaid-pinnable"}"}
+            id={"mermaid-wrap-#{@block["id"]}"}
+            data-node-id={@block["id"]}
+            data-can-comment={to_string(@can_comment)}
+            phx-hook={if @can_comment, do: "DiagramPin"}
+          >
             <img
               src={"/api/v1/documents/#{@pub_id}/versions/#{@version_num}/diagrams/#{@block["id"]}"}
               alt={@block["alt"]}
               class="r-mermaid-img"
               loading="lazy"
             />
+            <button
+              :for={pin <- @pins}
+              type="button"
+              phx-click="toggle_node"
+              phx-value-node-id={@block["id"]}
+              class={"r-diagram-pin #{if pin.status == "open", do: "r-diagram-pin-open", else: "r-diagram-pin-resolved"}"}
+              style={"left: #{pin.x}%; top: #{pin.y}%;"}
+              title={pin.label}
+            >
+              <%= pin.index %>
+            </button>
+            <button
+              :if={@can_comment}
+              type="button"
+              phx-click="open_composer"
+              phx-value-node-id={@block["id"]}
+              class="r-diagram-comment-btn"
+              title="Comment on this diagram"
+            >
+              + Comment
+            </button>
           </div>
           <details class="r-diagram-details">
             <summary>Mermaid source</summary>
@@ -874,6 +911,30 @@ defmodule AlexandriaWeb.ReaderComponents do
   end
 
   def block_node(assigns), do: ~H""
+
+  defp extract_diagram_pins(threads) when is_list(threads) do
+    threads
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {%{root: ann}, idx} ->
+      case ann.anchor_quote do
+        q when is_binary(q) ->
+          case Regex.run(~r/^Diagram pin \((\d{1,3})%,\s*(\d{1,3})%\)/, q) do
+            [_, xs, ys] ->
+              x = xs |> String.to_integer() |> min(96) |> max(4)
+              y = ys |> String.to_integer() |> min(94) |> max(6)
+              [%{x: x, y: y, index: idx, status: ann.status, label: ann.body}]
+
+            _ ->
+              []
+          end
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  defp extract_diagram_pins(_), do: []
 
   # ---------------------------------------------------------------------------
   # Inline Nodes with Glossary & Accepted-Definition Hover Tooltips

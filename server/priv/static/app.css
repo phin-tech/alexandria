@@ -2363,3 +2363,72 @@ a:hover {
   font-family: var(--font-mono);
   font-size: 0.84rem;
 }
+
+/* Mermaid Diagram Pin Comments */
+.r-mermaid-wrap {
+  position: relative;
+}
+
+.r-mermaid-pinnable {
+  cursor: crosshair;
+}
+
+.r-diagram-comment-btn {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  padding: 0.22rem 0.58rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule-strong);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.r-mermaid-wrap:hover .r-diagram-comment-btn,
+.r-diagram-comment-btn:focus-visible {
+  opacity: 1;
+}
+
+.r-diagram-comment-btn:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.r-diagram-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid var(--surface);
+  font-family: var(--font-sans);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.28);
+  transition: transform 0.12s ease;
+}
+
+.r-diagram-pin:hover {
+  transform: translate(-50%, -50%) scale(1.14);
+}
+
+.r-diagram-pin-open {
+  background: #d97706;
+  color: #ffffff;
+}
+
+.r-diagram-pin-resolved {
+  background: #16a34a;
+  color: #ffffff;
+}

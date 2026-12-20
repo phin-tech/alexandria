@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { setContext } from 'svelte';
   import type {
     Block as BlockNode,
     DocumentAST,
@@ -8,6 +9,7 @@
     Section as SectionNode,
   } from '../types';
   import { safeFragmentHref } from '../sanitize';
+  import { buildGlossary, GLOSSARY_CONTEXT_KEY } from '../glossary';
   import Inline from './Inline.svelte';
   import ReaderHeader from './ReaderHeader.svelte';
   import Section from './Section.svelte';
@@ -45,6 +47,11 @@
   const assetBaseUrl = $derived(options.asset_base_url ?? '');
   const readerHeader = $derived(options.reader_header ?? null);
   const annotationsUrl = $derived(readerHeader?.annotations_url ?? null);
+  // Provide glossary index (AST `<definition>` blocks + accepted definition annotations)
+  // to all nested `Inline` components via Svelte SSR context.
+  const glossary = $derived(buildGlossary(ast, options.annotations));
+  setContext(GLOSSARY_CONTEXT_KEY, () => glossary);
+  setContext('alexandria:annotations_url', () => annotationsUrl);
 
   function collectNodeIds(sections: SectionNode[], out = new Set<string>()): Set<string> {
     for (const sec of sections) {

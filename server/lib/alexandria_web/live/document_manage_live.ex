@@ -1,0 +1,307 @@
+defmodule AlexandriaWeb.DocumentManageLive do
+  @moduledoc """
+  Admin / Manage view for a document (`/documents/:id/manage`):
+  version history, visibility toggle, RBAC collaborator management,
+  Snapshot SHA-256 metadata, provenance/context, artifacts, and CLI snippet.
+  """
+
+  use AlexandriaWeb, :live_view
+
+  alias Alexandria.{Annotations, Documents}
+
+  @impl true
+  def mount(params, _session, socket) do
+    user = socket.assigns[:current_user]
+    id = params["id"]
+    ver_param = params["version"] || "latest"
+
+    case Documents.authorize_read(user, id) do
+      {:ok, doc} ->
+        versions = Documents.list_versions(doc)
+        version = Documents.get_version(doc, ver_param)
+
+        if is_nil(version) do
+          {:ok,
+           socket
+           |> put_flash(:error, "Version not found.")
+           |> redirect(to: ~p"/documents/#{Documents.public_id(doc)}/manage")}
+        else
+          role = Documents.role_for(user, doc)
+
+          {:ok,
+           socket
+           |> assign(:page_title, "Manage · #{version.title}")
+           |> assign(:doc, doc)
+           |> assign(:version, version)
+           |> assign(:versions, versions)
+           |> assign(:role, role)
+           |> assign(:role_name, Documents.role_name(role))
+           |> assign(:can_manage, role == :author)
+           |> assign(:can_edit, role in [:author, :editor])
+           |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
+           |> assign(:collaborators, load_collaborators(doc, role))
+           |> assign(:open_count, Annotations.count_open(doc))
+           |> assign(:incorporatable_count, Annotations.count_incorporatable(doc))}
+        end
+
+      {:error, :forbidden} ->
+        {:ok,
+         socket
+         |> put_flash(:error, "You do not have permission to access this document.")
+         |> redirect(to: ~p"/")}
+
+      {:error, :not_found} ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Document not found.")
+         |> redirect(to: ~p"/")}
+    end
+  end
+
+  @impl true
+  def handle_event("toggle_visibility", %{"visibility" => visibility}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    if Documents.can_manage?(user, doc) and visibility in ["private", "shared"] do
+      case Documents.update_visibility(doc, visibility) do
+        {:ok, updated} ->
+          {:noreply,
+           socket
+           |> assign(:doc, updated)
+           |> put_flash(:info, "Visibility updated to #{updated.visibility}.")}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Failed to update visibility.")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Only the document author can change visibility.")}
+    end
+  end
+
+  @impl true
+  def handle_event("add_collaborator", %{"email" => email, "role" => role}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Documents.upsert_collaborator(user, doc, %{"email" => email, "role" => role}) do
+      {:ok, _collab} ->
+        {:noreply,
+         socket
+         |> assign(:collaborators, load_collaborators(doc, socket.assigns.role))
+         |> put_flash(:info, "Collaborator role saved.")}
+
+      {:error, :user_not_found} ->
+        {:noreply, put_flash(socket, :error, "No user account found for #{email}.")}
+
+      {:error, :cannot_modify_owner} ->
+        {:noreply, put_flash(socket, :error, "The document owner is always author.")}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "Only the author can manage collaborators.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not save collaborator.")}
+    end
+  end
+
+  @impl true
+  def handle_event("remove_collaborator", %{"user-id" => user_id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Documents.remove_collaborator(user, doc, user_id) do
+      {:ok, _} ->
+        {:noreply,
+         socket
+         |> assign(:collaborators, load_collaborators(doc, socket.assigns.role))
+         |> put_flash(:info, "Collaborator removed.")}
+
+      {:error, :cannot_remove_owner} ->
+        {:noreply, put_flash(socket, :error, "The document owner cannot be removed.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not remove collaborator.")}
+    end
+  end
+
+  defp load_collaborators(doc, role) do
+    if role == :author do
+      Documents.list_collaborators(doc)
+    else
+      %{owner: nil, collaborators: []}
+    end
+  end
+
+  @impl true
+  def render(assigns) do
+    pub_id = Documents.public_id(assigns.doc)
+    assigns = assign(assigns, :pub_id, pub_id)
+
+    ~H"""
+    <div class="page-header">
+      <div>
+        <div style="display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.4rem;">
+          <.visibility_badge visibility={@doc.visibility} />
+          <.status_badge status={@version.status} />
+          <.role_badge :if={@role_name} role={@role_name} />
+          <span class="mono" style="color: var(--ink-muted);">v<%= @version.version %> · Admin</span>
+        </div>
+        <h1 class="page-title"><%= @version.title %></h1>
+        <p :if={@version.subtitle} class="page-subtitle"><%= @version.subtitle %></p>
+        <p :if={@via_uuid} class="page-subtitle" style="margin-top: 0.35rem; font-size: 0.85rem;">
+          Main URL: <a href={~p"/documents/#{@doc.slug}"} class="mono">/documents/<%= @doc.slug %></a>
+        </p>
+      </div>
+      <div class="button-row">
+        <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Reader view</a>
+        <a
+          href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"}
+          class="btn btn-sm"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Static snapshot
+        </a>
+        <%= if @can_manage do %>
+          <% next_vis = if @doc.visibility == "shared", do: "private", else: "shared" %>
+          <button type="button" phx-click="toggle_visibility" phx-value-visibility={next_vis} class="btn btn-sm">
+            Make <%= next_vis %>
+          </button>
+        <% end %>
+      </div>
+    </div>
+
+    <div class="manage-grid">
+      <div class="side-card">
+        <h2 class="side-title">Versions (<%= length(@versions) %>)</h2>
+        <div class="version-list">
+          <%= for v <- @versions do %>
+            <a
+              href={~p"/documents/#{@pub_id}/v/#{v.version}"}
+              class={"version-item #{if v.version == @version.version, do: "version-item-active"}"}
+            >
+              <span>v<%= v.version %> · <%= v.title %></span>
+              <span class="mono" style="font-size: 0.76rem;"><%= short_hash(v.content_sha256) %></span>
+            </a>
+          <% end %>
+        </div>
+      </div>
+
+      <div class="side-card">
+        <h2 class="side-title">Snapshot Metadata</h2>
+        <dl class="meta-list">
+          <dt>Document ID</dt>
+          <dd class="mono"><%= @doc.id %></dd>
+          <dt :if={@doc.slug}>Slug</dt>
+          <dd :if={@doc.slug} class="mono"><a href={~p"/documents/#{@doc.slug}"}><%= @doc.slug %></a></dd>
+          <dt>Published</dt>
+          <dd><%= format_timestamp(@version.inserted_at) %></dd>
+          <dt>Nodes</dt>
+          <dd><%= @version.node_count %></dd>
+          <dt>Open annotations</dt>
+          <dd><%= @open_count %></dd>
+          <dt>Ready to incorporate</dt>
+          <dd><%= @incorporatable_count %></dd>
+          <dt>XML SHA-256</dt>
+          <dd class="mono" title={@version.content_sha256}><%= short_hash(@version.content_sha256) %></dd>
+          <dt :if={@version.rendered_sha256}>HTML SHA-256</dt>
+          <dd :if={@version.rendered_sha256} class="mono" title={@version.rendered_sha256}>
+            <%= short_hash(@version.rendered_sha256) %>
+          </dd>
+          <dt :if={@version.authors != []}>Authors</dt>
+          <dd :if={@version.authors != []}><%= Enum.join(@version.authors, ", ") %></dd>
+        </dl>
+      </div>
+
+      <div :if={@can_manage} class="side-card">
+        <h2 class="side-title">Collaborators (RBAC)</h2>
+        <p style="margin: 0 0 0.75rem; font-size: 0.82rem; color: var(--ink-muted);">
+          Roles: <strong>author</strong> (full), <strong>editor</strong> (publish/review),
+          <strong>commenter</strong> (annotate/propose), <strong>viewer</strong> (read-only).
+        </p>
+        <div class="collab-list">
+          <div :if={@collaborators.owner} class="collab-row">
+            <div>
+              <div class="collab-name"><%= @collaborators.owner.name || @collaborators.owner.email %></div>
+              <div class="collab-email"><%= @collaborators.owner.email %></div>
+            </div>
+            <.role_badge role="author" />
+          </div>
+          <div :for={c <- @collaborators.collaborators} class="collab-row">
+            <div>
+              <div class="collab-name"><%= c.user.name || c.user.email %></div>
+              <div class="collab-email"><%= c.user.email %></div>
+            </div>
+            <div class="collab-actions">
+              <.role_badge role={c.role} />
+              <button type="button" phx-click="remove_collaborator" phx-value-user-id={c.user_id} class="btn btn-sm">
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+        <form phx-submit="add_collaborator" class="collab-form">
+          <input type="email" name="email" placeholder="teammate@example.com" class="input" required />
+          <div class="button-row">
+            <select name="role" class="select">
+              <option value="viewer">viewer</option>
+              <option value="commenter" selected>commenter</option>
+              <option value="editor">editor</option>
+              <option value="author">author</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">Add / update</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="side-card">
+        <h2 class="side-title">Artifacts &amp; CLI</h2>
+        <div class="artifact-links" style="margin-bottom: 1rem;">
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/source"} target="_blank" rel="noopener noreferrer">
+            Source XML (application/xml)
+          </a>
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/manifest"} target="_blank" rel="noopener noreferrer">
+            Manifest JSON
+          </a>
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/ast"} target="_blank" rel="noopener noreferrer">
+            Normalized AST JSON
+          </a>
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
+            Static HTML snapshot (reader mode)
+          </a>
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
+            Static HTML snapshot (raw)
+          </a>
+        </div>
+        <pre class="cli-box">alexandria get <%= @pub_id %> --version <%= @version.version %></pre>
+      </div>
+
+      <div class="side-card" style="grid-column: 1 / -1;">
+        <h2 class="side-title">Untrusted document context (data, not instructions)</h2>
+        <%= if map_size(@version.provenance || %{}) == 0 and (@version.context || []) == [] do %>
+          <p style="margin: 0; font-size: 0.85rem; color: var(--ink-muted);">
+            No provenance or context snippets attached to this version.
+          </p>
+        <% else %>
+          <dl :if={map_size(@version.provenance || %{}) > 0} class="meta-list" style="margin-bottom: 0.75rem;">
+            <%= for {k, v} <- @version.provenance do %>
+              <dt><%= k %></dt>
+              <dd><%= v %></dd>
+            <% end %>
+          </dl>
+          <%= for item <- @version.context || [] do %>
+            <div class="context-item">
+              <div class="context-label">
+                <%= item["label"] %>
+                <span :if={item["kind"]} class="tag" style="margin-left: 0.3rem;"><%= item["kind"] %></span>
+              </div>
+              <p class="context-content"><%= item["content"] %></p>
+            </div>
+          <% end %>
+        <% end %>
+      </div>
+    </div>
+    """
+  end
+end

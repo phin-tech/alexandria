@@ -215,7 +215,7 @@ defmodule AlexandriaWeb.API.DocumentController do
       inline_annotations =
         doc
         |> Annotations.list(%{})
-        |> Enum.reject(&(&1.status == "rejected"))
+        |> Enum.reject(&(&1.status == "rejected" or not is_nil(&1.parent_id)))
         |> Enum.map(fn ann ->
           origin = ann.origin || %{}
 
@@ -287,6 +287,35 @@ defmodule AlexandriaWeb.API.DocumentController do
       ])
     end)
   end
+
+  def diagram(conn, %{"id" => id, "version" => ver, "node_id" => node_id}) do
+    with_readable_version(conn, id, ver, fn _doc, version ->
+      with {:ok, ast_json} <- Documents.read_artifact(version.ast_key),
+           {:ok, ast} <- Jason.decode(ast_json),
+           %{"diagram" => %{"format" => "mermaid", "content" => source}} <- find_figure(ast["sections"] || [], node_id),
+           {:ok, svg} <- Alexandria.Renderer.NodeAdapter.render_mermaid(source) do
+        conn
+        |> put_resp_header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'")
+        |> put_resp_header("x-content-type-options", "nosniff")
+        |> put_resp_header("cache-control", "private, max-age=3600")
+        |> put_resp_header("content-type", "image/svg+xml; charset=utf-8")
+        |> send_resp(:ok, svg)
+      else
+        nil -> not_found(conn, "Diagram not found")
+        _ -> conn |> put_status(:unprocessable_entity) |> json(%{error: "diagram_render_failed"})
+      end
+    end)
+  end
+
+  defp find_figure(blocks, target_id) when is_list(blocks) do
+    Enum.find_value(blocks, fn
+      %{"type" => "figure", "id" => ^target_id} = fig -> fig
+      %{"type" => "section", "children" => children} -> find_figure(children, target_id)
+      _ -> nil
+    end)
+  end
+
+  defp find_figure(_, _), do: nil
 
   def asset(conn, %{"id" => id, "version" => ver, "name" => name_parts}) do
     asset_name = name_parts |> List.wrap() |> Enum.join("/")

@@ -50,6 +50,7 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/rendered", DocumentController, :rendered
     get "/documents/:id/versions/:version/manifest", DocumentController, :manifest
     get "/documents/:id/versions/:version/ast", DocumentController, :ast
+    get "/documents/:id/versions/:version/diagrams/:node_id", DocumentController, :diagram
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
     get "/documents/:id/annotations", AnnotationController, :index
   end
@@ -105,7 +106,9 @@ defmodule AlexandriaWeb.Router do
       live "/login", AuthLive, :login
       live "/register", AuthLive, :register
       live "/documents/:id", DocumentLive, :show
+      live "/documents/:id/manage", DocumentManageLive, :manage
       live "/documents/:id/v/:version", DocumentLive, :version
+      live "/documents/:id/v/:version/manage", DocumentManageLive, :version_manage
     end
   end
 end

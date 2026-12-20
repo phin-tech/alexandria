@@ -70,6 +70,7 @@ defmodule AlexandriaWeb.API.Presenters do
     %{
       id: a.id,
       document_id: a.document_id,
+      parent_id: a.parent_id,
       version_number: a.version_number,
       node_id: a.node_id,
       anchor_quote: a.anchor_quote,

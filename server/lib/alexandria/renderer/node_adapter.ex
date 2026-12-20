@@ -24,7 +24,21 @@ defmodule Alexandria.Renderer.NodeAdapter do
     with {:ok, node_exe} <- validate_node_bin(node_bin),
          {:ok, cli_file} <- validate_cli_path(cli_path),
          {:ok, payload} <- encode_payload(ast, manifest, opts) do
-      run_renderer(node_exe, cli_file, payload, timeout_ms)
+      run_renderer(node_exe, cli_file, [], payload, timeout_ms)
+    end
+  end
+
+  def render_mermaid(source, opts \\ []) when is_binary(source) do
+    node_bin = Keyword.get(opts, :node_bin) || Application.get_env(:alexandria, :node_bin)
+    cli_path = Keyword.get(opts, :cli_path) || Application.get_env(:alexandria, :renderer_cli)
+
+    timeout_ms =
+      Keyword.get(opts, :timeout_ms) ||
+        Application.get_env(:alexandria, :renderer_timeout_ms, @default_timeout_ms)
+
+    with {:ok, node_exe} <- validate_node_bin(node_bin),
+         {:ok, cli_file} <- validate_cli_path(cli_path) do
+      run_renderer(node_exe, cli_file, ["--mermaid"], source, timeout_ms)
     end
   end
 
@@ -73,9 +87,9 @@ defmodule Alexandria.Renderer.NodeAdapter do
 
   defp maybe_put_annotations(options, _), do: options
 
-  defp run_renderer(node_exe, cli_file, payload, timeout_ms) do
+  defp run_renderer(node_exe, cli_file, extra_args, payload, timeout_ms) do
     suffix = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
-    in_path = Path.join(System.tmp_dir!(), "alexandria_render_in_#{suffix}.json")
+    in_path = Path.join(System.tmp_dir!(), "alexandria_render_in_#{suffix}.tmp")
     err_path = Path.join(System.tmp_dir!(), "alexandria_render_err_#{suffix}.log")
 
     try do
@@ -83,6 +97,15 @@ defmodule Alexandria.Renderer.NodeAdapter do
       File.chmod!(in_path, 0o600)
 
       sh_exe = System.find_executable("sh") || "/bin/sh"
+
+      {script, args} =
+        case extra_args do
+          [] ->
+            {"exec \"$0\" \"$1\" < \"$2\" 2> \"$3\"", [node_exe, cli_file, in_path, err_path]}
+
+          [flag] ->
+            {"exec \"$0\" \"$1\" \"$4\" < \"$2\" 2> \"$3\"", [node_exe, cli_file, in_path, err_path, flag]}
+        end
 
       port =
         Port.open(
@@ -92,7 +115,7 @@ defmodule Alexandria.Renderer.NodeAdapter do
             :exit_status,
             :use_stdio,
             :hide,
-            args: ["-c", "exec \"$0\" \"$1\" < \"$2\" 2> \"$3\"", node_exe, cli_file, in_path, err_path]
+            args: ["-c", script | args]
           ]
         )
 

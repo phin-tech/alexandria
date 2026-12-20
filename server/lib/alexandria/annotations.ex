@@ -43,7 +43,10 @@ defmodule Alexandria.Annotations do
   def get(_, _), do: nil
 
   def count_open(%Document{id: doc_id}) do
-    from(a in Annotation, where: a.document_id == ^doc_id and a.status == "open", select: count(a.id))
+    from(a in Annotation,
+      where: a.document_id == ^doc_id and a.status == "open" and is_nil(a.parent_id),
+      select: count(a.id)
+    )
     |> Repo.one()
   end
 
@@ -55,6 +58,7 @@ defmodule Alexandria.Annotations do
       from a in Annotation,
         where:
           a.document_id == ^doc_id and
+            is_nil(a.parent_id) and
             is_nil(a.incorporated_version) and
             a.status in ["accepted", "revised"] and
             a.kind in ["definition", "footnote", "revision"],
@@ -77,6 +81,7 @@ defmodule Alexandria.Annotations do
     from(a in Annotation,
       where:
         a.document_id == ^doc_id and
+          is_nil(a.parent_id) and
           is_nil(a.incorporated_version) and
           a.status in ["accepted", "revised"] and
           a.kind in ["definition", "footnote", "revision"],
@@ -89,33 +94,50 @@ defmodule Alexandria.Annotations do
     if not Documents.can_comment?(user, doc) do
       {:error, :forbidden}
     else
-      version_number =
-        case Map.get(attrs, "version") || Map.get(attrs, :version) ||
-               Map.get(attrs, "version_number") || Map.get(attrs, :version_number) do
-          nil -> doc.latest_version
-          "" -> doc.latest_version
-          v -> parse_positive_int(v)
-        end
+      parent_id = Map.get(attrs, "parent_id") || Map.get(attrs, :parent_id)
 
-      params = %{
-        document_id: doc.id,
-        author_id: user.id,
-        version_number: version_number,
-        node_id: Map.get(attrs, "node_id") || Map.get(attrs, :node_id),
-        anchor_quote: Map.get(attrs, "anchor_quote") || Map.get(attrs, :anchor_quote),
-        kind: Map.get(attrs, "kind") || Map.get(attrs, :kind),
-        term: Map.get(attrs, "term") || Map.get(attrs, :term),
-        title: Map.get(attrs, "title") || Map.get(attrs, :title),
-        body: Map.get(attrs, "body") || Map.get(attrs, :body),
-        origin: Map.get(attrs, "origin") || Map.get(attrs, :origin) || %{}
-      }
+      with {:ok, validated_parent_id} <- validate_parent(doc, parent_id) do
+        version_number =
+          case Map.get(attrs, "version") || Map.get(attrs, :version) ||
+                 Map.get(attrs, "version_number") || Map.get(attrs, :version_number) do
+            nil -> doc.latest_version
+            "" -> doc.latest_version
+            v -> parse_positive_int(v)
+          end
 
-      %Annotation{}
-      |> Annotation.create_changeset(params)
-      |> Repo.insert()
-      |> preload_parties()
+        params = %{
+          document_id: doc.id,
+          parent_id: validated_parent_id,
+          author_id: user.id,
+          version_number: version_number,
+          node_id: Map.get(attrs, "node_id") || Map.get(attrs, :node_id),
+          anchor_quote: Map.get(attrs, "anchor_quote") || Map.get(attrs, :anchor_quote),
+          kind: Map.get(attrs, "kind") || Map.get(attrs, :kind) || "comment",
+          term: Map.get(attrs, "term") || Map.get(attrs, :term),
+          title: Map.get(attrs, "title") || Map.get(attrs, :title),
+          body: Map.get(attrs, "body") || Map.get(attrs, :body),
+          origin: Map.get(attrs, "origin") || Map.get(attrs, :origin) || %{}
+        }
+
+        %Annotation{}
+        |> Annotation.create_changeset(params)
+        |> Repo.insert()
+        |> preload_parties()
+      end
     end
   end
+
+  defp validate_parent(_doc, nil), do: {:ok, nil}
+  defp validate_parent(_doc, ""), do: {:ok, nil}
+
+  defp validate_parent(doc, parent_id) when is_binary(parent_id) do
+    case get(doc, parent_id) do
+      %Annotation{id: id} -> {:ok, id}
+      nil -> {:error, :invalid_parent}
+    end
+  end
+
+  defp validate_parent(_doc, _), do: {:error, :invalid_parent}
 
   def review(%User{} = reviewer, %Document{} = doc, %Annotation{} = annotation, attrs)
       when is_map(attrs) do

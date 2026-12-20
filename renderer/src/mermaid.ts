@@ -33,7 +33,7 @@ const DANGEROUS_CSS_RE =
 const STYLE_TAG_RE = /<style\b([^>]*)>([\s\S]*?)<\/style>/gi;
 const IMPORT_RULE_RE = /@import\s+(?:url\([^)]*\)|"[^"]*"|'[^']*')[^;]*;?\s*/gi;
 
-function sanitizeStyleContent(rawCss: string): string | null {
+function sanitizeStyleContent(rawCss: string, scopeToContainer = true): string | null {
   // Remove @import rules (beautiful-mermaid emits a Google Fonts @import by default).
   let css = rawCss.replace(IMPORT_RULE_RE, '');
 
@@ -42,17 +42,24 @@ function sanitizeStyleContent(rawCss: string): string | null {
     return null;
   }
 
-  // Scope bare element/class selectors so inline SVG <style> rules never leak to
-  // other SVGs on the page (such as Chart.svelte).
-  css = css
-    .replace(/(^|\n)([ \t]*)text\s*\{/g, '$1$2.figure-diagram-svg svg text {')
-    .replace(/(^|\n)([ \t]*)\.mono\s*\{/g, '$1$2.figure-diagram-svg svg .mono {')
-    .replace(/(^|\n)([ \t]*)svg\s*\{/g, '$1$2.figure-diagram-svg svg {')
-    .replace(
-      /(^|\n)([ \t]*)(\.xychart-[A-Za-z0-9_-]+(?:\s*:[A-Za-z0-9_-]+|\s+\.xychart-[A-Za-z0-9_-]+)*)\s*\{/g,
-      '$1$2.figure-diagram-svg svg $3 {',
-    )
-    .replace(/font-family:\s*'[^']*'\s*,\s*system-ui\s*,\s*sans-serif\s*;/g, 'font-family: var(--font-sans);');
+  if (scopeToContainer) {
+    // Scope bare element/class selectors so inline SVG <style> rules never leak to
+    // other SVGs on the page (such as Chart.svelte).
+    css = css
+      .replace(/(^|\n)([ \t]*)text\s*\{/g, '$1$2.figure-diagram-svg svg text {')
+      .replace(/(^|\n)([ \t]*)\.mono\s*\{/g, '$1$2.figure-diagram-svg svg .mono {')
+      .replace(/(^|\n)([ \t]*)svg\s*\{/g, '$1$2.figure-diagram-svg svg {')
+      .replace(
+        /(^|\n)([ \t]*)(\.xychart-[A-Za-z0-9_-]+(?:\s*:[A-Za-z0-9_-]+|\s+\.xychart-[A-Za-z0-9_-]+)*)\s*\{/g,
+        '$1$2.figure-diagram-svg svg $3 {',
+      )
+      .replace(/font-family:\s*'[^']*'\s*,\s*system-ui\s*,\s*sans-serif\s*;/g, 'font-family: var(--font-sans);');
+  } else {
+    css = css.replace(
+      /font-family:\s*'[^']*'\s*,\s*system-ui\s*,\s*sans-serif\s*;/g,
+      "font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;",
+    );
+  }
 
   return css;
 }
@@ -123,7 +130,8 @@ function validateTagAttributes(rawAttrs: string): boolean {
  * Validates and sanitizes an SVG string produced by beautiful-mermaid.
  * Returns null if any disallowed tag, attribute, comment, PI, or URL is found.
  */
-export function sanitizeMermaidSvg(rawSvg: string): string | null {
+export function sanitizeMermaidSvg(rawSvg: string, options?: { scopeToContainer?: boolean }): string | null {
+  const scopeToContainer = options?.scopeToContainer ?? true;
   if (typeof rawSvg !== 'string') {
     return null;
   }
@@ -142,7 +150,7 @@ export function sanitizeMermaidSvg(rawSvg: string): string | null {
       styleFailed = true;
       return '';
     }
-    const cleanCss = sanitizeStyleContent(css);
+    const cleanCss = sanitizeStyleContent(css, scopeToContainer);
     if (cleanCss === null) {
       styleFailed = true;
       return '';
@@ -238,4 +246,33 @@ export function renderMermaidSafe(source: string): string | null {
   }
 
   return sanitizeMermaidSvg(rawSvg);
+}
+
+/**
+ * Renders a standalone SVG suitable for serving via `<img src="...svg">`
+ * (uses direct hex colors so external SVG documents render without parent CSS vars).
+ */
+export function renderMermaidStandalone(source: string): string | null {
+  if (typeof source !== 'string' || source.trim().length === 0) {
+    return null;
+  }
+
+  let rawSvg: string;
+  try {
+    rawSvg = renderMermaidSVG(source, {
+      bg: '#ffffff',
+      fg: '#1c1917',
+      line: '#78716c',
+      accent: '#1d4ed8',
+      muted: '#6f6861',
+      surface: '#f3f1ec',
+      border: '#d6d1c7',
+      font: 'Inter',
+      transparent: true,
+    });
+  } catch {
+    return null;
+  }
+
+  return sanitizeMermaidSvg(rawSvg, { scopeToContainer: false });
 }

@@ -13,6 +13,8 @@ defmodule Alexandria.Documents.Annotation do
     belongs_to :document, Alexandria.Documents.Document
     belongs_to :author, Alexandria.Accounts.User
     belongs_to :reviewer, Alexandria.Accounts.User
+    belongs_to :parent, __MODULE__
+    has_many :replies, __MODULE__, foreign_key: :parent_id
 
     field :version_number, :integer
     field :node_id, :string
@@ -41,6 +43,7 @@ defmodule Alexandria.Documents.Annotation do
     annotation
     |> cast(attrs, [
       :document_id,
+      :parent_id,
       :version_number,
       :node_id,
       :anchor_quote,

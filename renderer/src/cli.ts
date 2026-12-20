@@ -1,4 +1,5 @@
 import { renderDocument } from './render';
+import { renderMermaidStandalone } from './mermaid';
 import { ValidationError } from './sanitize';
 
 const MAX_STDIN_BYTES = 20 * 1024 * 1024; // 20 MiB
@@ -50,6 +51,16 @@ async function main(): Promise<void> {
   if (raw.trim().length === 0) {
     writeJsonError('EMPTY_INPUT', 'stdin was empty; expected JSON AST');
     process.exit(1);
+  }
+
+  if (process.argv.includes('--mermaid')) {
+    const svg = renderMermaidStandalone(raw);
+    if (!svg) {
+      writeJsonError('MERMAID_RENDER_FAILED', 'Could not render valid SVG for Mermaid source');
+      process.exit(1);
+    }
+    process.stdout.write(svg);
+    return;
   }
 
   let parsed: unknown;

@@ -2475,3 +2475,190 @@ a:hover {
   border-color: var(--accent);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16), 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
 }
+
+/* ==========================================================================
+   Notion / Google Docs-style Seamless WYSIWYG Document Editor
+   ========================================================================== */
+
+.nd-document {
+  max-width: 780px;
+}
+
+.nd-save-state {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.nd-icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.nd-icon-btn:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.nd-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.nd-status-select {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.16rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.nd-editable {
+  border-radius: 4px;
+  outline: none;
+  transition: background 0.12s ease, box-shadow 0.12s ease;
+  white-space: pre-wrap;
+}
+
+.nd-editable:hover {
+  background: color-mix(in srgb, var(--surface-subtle) 70%, transparent);
+}
+
+.nd-editable:focus {
+  background: color-mix(in srgb, var(--surface-subtle) 90%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.nd-editable:empty::before {
+  content: attr(data-placeholder);
+  color: var(--ink-muted);
+  opacity: 0.65;
+}
+
+.nd-code-edit {
+  display: block;
+  min-height: 2.5rem;
+}
+
+.nd-row {
+  position: relative;
+}
+
+.nd-row-section {
+  margin-top: 0.75rem;
+}
+
+.nd-heading {
+  font-size: 1.55rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--rule);
+  margin: 1.75rem 0 0.7rem;
+}
+
+.nd-gutter {
+  position: absolute;
+  top: 0.22rem;
+  left: -4.9rem;
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  z-index: 10;
+}
+
+.nd-row:hover .nd-gutter,
+.nd-row:focus-within .nd-gutter {
+  opacity: 1;
+}
+
+.nd-gutter button {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+
+.nd-gutter button:hover {
+  background: var(--surface-subtle);
+  border-color: var(--rule);
+  color: var(--ink);
+}
+
+.nd-gutter-del:hover {
+  color: var(--err-ink) !important;
+  background: var(--err-bg) !important;
+  border-color: var(--err-border) !important;
+}
+
+.nd-add-bar {
+  margin-top: 1.75rem;
+  padding-top: 0.5rem;
+  position: relative;
+}
+
+.nd-add-trigger {
+  font-family: var(--font-sans);
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-muted);
+  background: transparent;
+  border: 1px dashed var(--rule-strong);
+  border-radius: 6px;
+  padding: 0.42rem 0.9rem;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.nd-add-trigger:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.nd-insert-menu {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+}
+
+.nd-insert-menu button {
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  padding: 0.35rem 0.7rem;
+  border-radius: 5px;
+  border: 1px solid var(--rule);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.nd-insert-menu button:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+}

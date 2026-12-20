@@ -1,15 +1,15 @@
 defmodule AlexandriaWeb.DocumentEditLive do
   @moduledoc """
-  V3 Collaborative Authorship Editor (`/documents/:id/edit`).
+  V3 Notion / Google Docs-style Live Document Editor (`/documents/:id/edit`).
 
-  Backed by a supervised per-document `Grove.Tree` CRDT room (`Alexandria.Collaboration`),
-  broadcasting real-time changes over `Phoenix.PubSub` and tracking active human
-  and agent collaborators via `Phoenix.Presence`.
+  Looks identical to Reader Mode — click any title, heading, paragraph,
+  comparison, definition, callout, quote, or code block to type directly.
+  Changes auto-save silently to the supervised `Grove.Tree` CRDT room on blur
+  and pause, sync across tabs via `Phoenix.PubSub`, and track live collaborators
+  with `Phoenix.Presence`.
   """
 
   use Phoenix.LiveView, layout: {AlexandriaWeb.Layouts, :reader}
-
-  import AlexandriaWeb.CoreComponents
 
   use Phoenix.VerifiedRoutes,
     endpoint: AlexandriaWeb.Endpoint,
@@ -42,7 +42,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
         {:ok,
          socket
-         |> assign(:page_title, "Edit · #{draft.root["title"] || doc.title}")
+         |> assign(:page_title, "#{draft.root["title"] || doc.title}")
          |> assign(:doc, doc)
          |> assign(:pub_id, Documents.public_id(doc))
          |> assign(:topic, topic)
@@ -50,14 +50,15 @@ defmodule AlexandriaWeb.DocumentEditLive do
          |> assign(:role_name, Documents.role_name(role))
          |> assign(:draft, draft)
          |> assign(:presence, Collaboration.list_presence(doc))
-         |> assign(:editing_node, nil)
-         |> assign(:new_block_type, "paragraph")
-         |> assign(:new_block_parent, default_section_id(draft.outline))}
+         |> assign(:save_state, :saved)
+         |> assign(:editing_diagram, nil)
+         |> assign(:insert_menu_open, false)
+         |> assign(:insert_parent, default_section_id(draft.outline))}
 
       {:error, :unauthorized} ->
         {:ok,
          socket
-         |> put_flash(:error, "Sign in with author or editor role to edit collaboratively.")
+         |> put_flash(:error, "Sign in with author or editor role to edit.")
          |> redirect(to: ~p"/login")}
 
       {:error, :forbidden} ->
@@ -77,7 +78,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
   @impl true
   def handle_info({:draft_updated, _doc_id, snapshot}, socket) do
     draft = Map.put(snapshot, :presence, Collaboration.list_presence(socket.assigns.doc))
-    {:noreply, assign(socket, :draft, draft)}
+    {:noreply, socket |> assign(:draft, draft) |> assign(:save_state, :saved)}
   end
 
   @impl true
@@ -87,7 +88,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
     {:noreply,
      socket
      |> assign(:doc, doc)
-     |> put_flash(:info, "Published immutable version v#{new_ver}.")}
+     |> put_flash(:info, "Published version #{new_ver}.")}
   end
 
   @impl true
@@ -95,69 +96,68 @@ defmodule AlexandriaWeb.DocumentEditLive do
     {:noreply, assign(socket, :presence, Collaboration.list_presence(socket.assigns.doc))}
   end
 
+  # Inline auto-save from DocEditable hook (zero Submit buttons needed!)
   @impl true
-  def handle_event("save_root", %{"title" => title, "subtitle" => subtitle, "status" => status}, socket) do
+  def handle_event("inline_edit", %{"node_id" => "__document__", "field" => field, "value" => value}, socket)
+      when field in ["title", "subtitle", "summary_text"] do
     apply_op(socket, %{
       "op" => "update_props",
       "node_id" => "__document__",
-      "props" => %{"title" => title, "subtitle" => subtitle, "status" => status}
+      "props" => %{field => value}
     })
   end
 
   @impl true
-  def handle_event("edit_node", %{"node-id" => node_id}, socket) do
+  def handle_event("inline_edit", %{"node_id" => node_id, "field" => field, "value" => value}, socket)
+      when field in ["heading", "text", "content", "plain", "technical", "label", "term", "meaning", "title", "body", "attribution", "filename", "language", "caption", "alt", "diagram_content"] do
+    op =
+      if field in ["plain", "technical", "label", "term", "title", "attribution", "filename", "language", "caption", "alt"] do
+        %{"op" => "update_props", "node_id" => node_id, "props" => %{field => value}}
+      else
+        %{"op" => "update_text", "node_id" => node_id, "text" => value}
+      end
+
+    apply_op(socket, op)
+  end
+
+  @impl true
+  def handle_event("change_status", %{"status" => status}, socket) do
+    apply_op(socket, %{
+      "op" => "update_props",
+      "node_id" => "__document__",
+      "props" => %{"status" => status}
+    })
+  end
+
+  @impl true
+  def handle_event("node_focus", %{"node_id" => node_id}, socket) do
     if connected?(socket) do
       Presence.update(self(), socket.assigns.topic, "user:#{socket.assigns.current_user.id}:#{socket.id}", fn meta ->
         Map.put(meta, :focused_node, node_id)
       end)
     end
 
-    {:noreply, assign(socket, :editing_node, node_id)}
+    {:noreply, socket}
   end
 
   @impl true
-  def handle_event("cancel_edit", _params, socket) do
-    {:noreply, assign(socket, :editing_node, nil)}
+  def handle_event("toggle_diagram_edit", %{"node-id" => node_id}, socket) do
+    next = if socket.assigns.editing_diagram == node_id, do: nil, else: node_id
+    {:noreply, assign(socket, :editing_diagram, next)}
   end
 
   @impl true
-  def handle_event("save_node", %{"node_id" => node_id, "text" => text} = params, socket) do
-    socket =
-      case params["term"] || params["title"] || params["language"] || params["kind"] || params["plain"] do
-        nil ->
-          socket
-
-        _ ->
-          extra =
-            params
-            |> Map.take(~w(term title language filename caption kind attribution label plain technical alt diagram_format))
-            |> Enum.reject(fn {_k, v} -> is_nil(v) end)
-            |> Map.new()
-
-          if map_size(extra) > 0 do
-            case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, %{
-                   "op" => "update_props",
-                   "node_id" => node_id,
-                   "props" => extra
-                 }) do
-              {:ok, draft} -> assign(socket, :draft, draft)
-              _ -> socket
-            end
-          else
-            socket
-          end
-      end
-
+  def handle_event("save_diagram", %{"node_id" => node_id, "text" => text}, socket) do
     case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, %{
            "op" => "update_text",
            "node_id" => node_id,
            "text" => text
          }) do
       {:ok, draft} ->
-        {:noreply, socket |> assign(:draft, draft) |> assign(:editing_node, nil)}
+        {:noreply, socket |> assign(:draft, draft) |> assign(:editing_diagram, nil) |> assign(:save_state, :saved)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Update failed: #{inspect(reason)}")}
+        {:noreply, put_flash(socket, :error, "Could not update diagram: #{inspect(reason)}")}
     end
   end
 
@@ -172,25 +172,33 @@ defmodule AlexandriaWeb.DocumentEditLive do
   end
 
   @impl true
-  def handle_event("change_insert_type", %{"block_type" => t}, socket) do
-    {:noreply, assign(socket, :new_block_type, t)}
+  def handle_event("toggle_insert_menu", _params, socket) do
+    {:noreply, assign(socket, :insert_menu_open, not socket.assigns.insert_menu_open)}
   end
 
   @impl true
-  def handle_event("insert_block", params, socket) do
+  def handle_event("quick_insert", %{"type" => type} = params, socket) do
+    parent_id = params["parent-id"] || default_section_id(socket.assigns.draft.outline)
+
+    {text, props} =
+      case type do
+        "section" -> {"New section", %{}}
+        "paragraph" -> {"Start typing…", %{}}
+        "code" -> {"# code here", %{"language" => "yaml", "filename" => ""}}
+        "callout" -> {"Write an important note here.", %{"kind" => "note", "title" => "Note"}}
+        "definition" -> {"Plain-English explanation of this term.", %{"term" => "New term"}}
+        "quote" -> {"Quoted text.", %{"attribution" => ""}}
+        "comparison" -> {"", %{"label" => "Comparison", "plain" => "Plain-English view.", "technical" => "Technical details."}}
+        "figure" -> {"flowchart LR\n  A[Start] --> B[End]", %{"diagram_format" => "mermaid", "alt" => "Diagram"}}
+        _ -> {"Start typing…", %{}}
+      end
+
     op = %{
       "op" => "insert_block",
-      "block_type" => params["block_type"] || "paragraph",
-      "parent_id" => params["parent_id"],
-      "text" => params["text"],
-      "props" =>
-        case params["block_type"] do
-          "definition" -> %{"term" => params["term"] || "New Term"}
-          "callout" -> %{"kind" => params["kind"] || "note", "title" => params["title"] || ""}
-          "code" -> %{"language" => params["language"] || "text"}
-          "figure" -> %{"diagram_format" => "mermaid", "alt" => params["title"] || "Diagram"}
-          _ -> %{}
-        end
+      "block_type" => type,
+      "parent_id" => if(type == "section", do: "__document__", else: parent_id),
+      "text" => text,
+      "props" => props
     }
 
     case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, op) do
@@ -198,11 +206,11 @@ defmodule AlexandriaWeb.DocumentEditLive do
         {:noreply,
          socket
          |> assign(:draft, draft)
-         |> assign(:new_block_parent, default_section_id(draft.outline))
-         |> put_flash(:info, "Inserted #{op["block_type"]}.")}
+         |> assign(:insert_menu_open, false)
+         |> assign(:save_state, :saved)}
 
       {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Insert failed: #{inspect(reason)}")}
+        {:noreply, put_flash(socket, :error, "Could not add block: #{inspect(reason)}")}
     end
   end
 
@@ -217,32 +225,17 @@ defmodule AlexandriaWeb.DocumentEditLive do
   end
 
   @impl true
-  def handle_event("reset_draft", _params, socket) do
-    case Collaboration.reset_from_latest(socket.assigns.current_user, socket.assigns.doc) do
-      {:ok, draft} ->
-        {:noreply,
-         socket
-         |> assign(:draft, Map.put(draft, :presence, Collaboration.list_presence(socket.assigns.doc)))
-         |> assign(:editing_node, nil)
-         |> put_flash(:info, "Draft reset to latest published version.")}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Reset failed: #{inspect(reason)}")}
-    end
-  end
-
-  @impl true
   def handle_event("publish_draft", _params, socket) do
     case Collaboration.publish_draft(socket.assigns.current_user, socket.assigns.doc) do
       {:ok, %{document: updated_doc, version: new_ver}} ->
         {:noreply,
          socket
-         |> put_flash(:info, "Published immutable v#{new_ver.version} from collaborative draft.")
+         |> put_flash(:info, "Published version #{new_ver.version}.")
          |> redirect(to: ~p"/documents/#{Documents.public_id(updated_doc)}/v/#{new_ver.version}")}
 
       {:error, {:validation_failed, errors}} ->
         msg = Enum.map_join(errors, "; ", & &1.message)
-        {:noreply, put_flash(socket, :error, "Schema validation failed: #{msg}")}
+        {:noreply, put_flash(socket, :error, "Fix before publishing: #{msg}")}
 
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Publish failed: #{inspect(reason)}")}
@@ -251,8 +244,11 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
   defp apply_op(socket, op) do
     case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, op) do
-      {:ok, draft} -> {:noreply, assign(socket, :draft, draft)}
-      {:error, reason} -> {:noreply, put_flash(socket, :error, "Operation failed: #{inspect(reason)}")}
+      {:ok, draft} ->
+        {:noreply, socket |> assign(:draft, draft) |> assign(:save_state, :saved)}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, "Could not save: #{inspect(reason)}")}
     end
   end
 
@@ -266,52 +262,25 @@ defmodule AlexandriaWeb.DocumentEditLive do
     end
   end
 
-  defp node_preview(%{type: "section", attrs: a}), do: a["heading"] || ""
-  defp node_preview(%{type: "paragraph", attrs: a}), do: a["text"] || ""
-  defp node_preview(%{type: "code", attrs: a}), do: a["content"] || ""
-  defp node_preview(%{type: "definition", attrs: a}), do: "#{a["term"]}: #{a["meaning"]}"
-  defp node_preview(%{type: "callout", attrs: a}), do: a["body"] || ""
-  defp node_preview(%{type: "quote", attrs: a}), do: a["body"] || ""
-  defp node_preview(%{type: "figure", attrs: a}), do: a["diagram_content"] || a["alt"] || ""
-  defp node_preview(%{type: "comparison", attrs: a}), do: "#{a["plain"]} / #{a["technical"]}"
-  defp node_preview(%{type: "list", attrs: a}), do: Enum.join(List.wrap(a["items"]), " · ")
-  defp node_preview(%{attrs: a}), do: a["caption"] || a["title"] || ""
-
-  defp primary_text_value(%{type: "section", attrs: a}), do: a["heading"] || ""
-  defp primary_text_value(%{type: "code", attrs: a}), do: a["content"] || ""
-  defp primary_text_value(%{type: "definition", attrs: a}), do: a["meaning"] || ""
-  defp primary_text_value(%{type: "callout", attrs: a}), do: a["body"] || ""
-  defp primary_text_value(%{type: "quote", attrs: a}), do: a["body"] || ""
-  defp primary_text_value(%{type: "figure", attrs: a}), do: a["diagram_content"] || ""
-  defp primary_text_value(%{attrs: a}), do: a["text"] || ""
-
   @impl true
   def render(assigns) do
-    sections = Enum.filter(assigns.draft.outline, &(&1.type == "section"))
-    assigns = assign(assigns, :sections, sections)
-
     ~H"""
-    <nav class="r-topbar" aria-label="Collaborative editor bar">
+    <nav class="r-topbar" aria-label="Document editor bar">
       <div class="r-topbar-inner">
         <div class="r-topbar-left">
-          <a href={~p"/documents/#{@pub_id}"} class="r-back-link">← Reader</a>
+          <a href={~p"/documents/#{@pub_id}"} class="r-back-link">← Done</a>
           <span class="r-topbar-sep"></span>
-          <span class="r-topbar-title">Editing · <%= @draft.root["title"] || @doc.title %></span>
-          <span class="r-topbar-ver">rev <%= @draft.revision %> · base v<%= @draft.base_version %></span>
-          <.role_badge :if={@role_name} role={@role_name} />
-          <span class={"ed-valid-pill #{if @draft.valid, do: "ed-valid-ok", else: "ed-valid-err"}"}>
-            <%= if @draft.valid, do: "Valid XML v1.0", else: "#{length(@draft.validation_errors)} schema error(s)" %>
+          <span class="nd-save-state">
+            <%= if @draft.valid, do: "Saved", else: "#{length(@draft.validation_errors)} issue(s)" %>
+          </span>
+          <span :for={p <- @presence} class="ed-presence-chip" title="Editing now">
+            <span class="ed-presence-dot"></span>
+            <%= p["name"] %>
           </span>
         </div>
         <div class="r-topbar-right">
-          <div class="ed-presence" title="Live collaborators">
-            <span :for={p <- @presence} class="ed-presence-chip">
-              <span class="ed-presence-dot"></span>
-              <%= p["name"] %>
-            </span>
-          </div>
-          <button type="button" phx-click="undo" disabled={not @draft.can_undo} class="btn btn-sm">Undo</button>
-          <button type="button" phx-click="redo" disabled={not @draft.can_redo} class="btn btn-sm">Redo</button>
+          <button type="button" phx-click="undo" disabled={not @draft.can_undo} class="nd-icon-btn" title="Undo">↩</button>
+          <button type="button" phx-click="redo" disabled={not @draft.can_redo} class="nd-icon-btn" title="Redo">↪</button>
           <button type="button" phx-click="publish_draft" disabled={not @draft.valid} class="btn btn-primary btn-sm">
             Publish v<%= @doc.latest_version + 1 %>
           </button>
@@ -319,110 +288,330 @@ defmodule AlexandriaWeb.DocumentEditLive do
       </div>
     </nav>
 
-    <div class="ed-canvas">
-      <div class="ed-main">
-        <form phx-submit="save_root" class="ed-card">
-          <div class="ed-card-head">
-            <span class="ed-type-badge">document</span>
-            <span class="mono ed-id">Grove CRDT working draft</span>
+    <div class="r-canvas">
+      <article class="r-document nd-document" id={"nd-doc-#{@doc.id}"}>
+        <header class="r-header">
+          <div class="r-eyebrow">
+            <form phx-change="change_status" style="display:inline;">
+              <select name="status" class="nd-status-select" aria-label="Document status">
+                <option value="draft" selected={@draft.root["status"] == "draft"}>draft</option>
+                <option value="review" selected={@draft.root["status"] == "review"}>review</option>
+                <option value="published" selected={@draft.root["status"] == "published"}>published</option>
+                <option value="archived" selected={@draft.root["status"] == "archived"}>archived</option>
+              </select>
+            </form>
+            <span class="r-id-chip"><%= @pub_id %></span>
           </div>
-          <input type="text" name="title" value={@draft.root["title"]} class="r-input ed-title-input" placeholder="Document title" required />
-          <input type="text" name="subtitle" value={@draft.root["subtitle"]} class="r-input" placeholder="Subtitle (optional)" />
-          <div class="ed-row">
-            <select name="status" class="r-input" style="max-width: 180px;">
-              <option value="draft" selected={@draft.root["status"] == "draft"}>draft</option>
-              <option value="review" selected={@draft.root["status"] == "review"}>review</option>
-              <option value="published" selected={@draft.root["status"] == "published"}>published</option>
-              <option value="archived" selected={@draft.root["status"] == "archived"}>archived</option>
-            </select>
-            <button type="submit" class="btn btn-sm">Save metadata</button>
-            <button type="button" phx-click="reset_draft" class="btn btn-sm" style="margin-left: auto;">Reset to v<%= @doc.latest_version %></button>
-          </div>
-        </form>
 
-        <div :if={not @draft.valid} class="ed-errors" role="alert">
-          <strong>Schema validation errors (fix before publishing):</strong>
+          <h1
+            id="nd-root-title"
+            class="r-title nd-editable"
+            contenteditable="plaintext-only"
+            phx-hook="DocEditable"
+            data-node-id="__document__"
+            data-field="title"
+            data-placeholder="Untitled document"
+          ><%= @draft.root["title"] %></h1>
+
+          <p
+            id="nd-root-subtitle"
+            class="r-subtitle nd-editable"
+            contenteditable="plaintext-only"
+            phx-hook="DocEditable"
+            data-node-id="__document__"
+            data-field="subtitle"
+            data-placeholder="Add a subtitle…"
+          ><%= @draft.root["subtitle"] %></p>
+
+          <div
+            :if={(@draft.root["summary_text"] || "") != ""}
+            id="nd-root-summary"
+            class="r-summary nd-editable"
+            contenteditable="plaintext-only"
+            phx-hook="DocEditable"
+            data-node-id="__document__"
+            data-field="summary_text"
+            data-placeholder="Add a summary…"
+          ><%= @draft.root["summary_text"] %></div>
+        </header>
+
+        <div :if={not @draft.valid} class="ed-errors" style="margin-bottom: 1.5rem;" role="alert">
+          <strong>Fix before publishing:</strong>
           <ul>
             <li :for={err <- @draft.validation_errors}><%= err.message %></li>
           </ul>
         </div>
 
-        <div class="ed-blocks">
+        <main class="r-body nd-body">
           <%= for node <- @draft.outline do %>
-            <div class={"ed-block ed-depth-#{min(node.depth, 3)} #{if node.type == "section", do: "ed-block-section"}"}>
-              <div class="ed-block-head">
-                <span class={"ed-type-badge ed-type-#{node.type}"}><%= node.type %></span>
-                <span class="mono ed-id"><%= node.id %></span>
-                <div class="ed-block-actions">
-                  <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="up" class="ed-icon-btn" title="Move up">↑</button>
-                  <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="down" class="ed-icon-btn" title="Move down">↓</button>
-                  <button type="button" phx-click="edit_node" phx-value-node-id={node.id} class="btn btn-sm">Edit</button>
-                  <button type="button" phx-click="delete_node" phx-value-node-id={node.id} class="ed-icon-btn ed-icon-del" title="Delete (undoable)">×</button>
-                </div>
+            <div class={"nd-row #{if node.type == "section", do: "nd-row-section"}"}>
+              <div class="nd-gutter" aria-label="Block controls">
+                <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="up" title="Move up">↑</button>
+                <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="down" title="Move down">↓</button>
+                <button type="button" phx-click="delete_node" phx-value-node-id={node.id} class="nd-gutter-del" title="Delete (undoable)">×</button>
               </div>
 
-              <%= if @editing_node == node.id do %>
-                <form phx-submit="save_node" class="ed-edit-form">
-                  <input type="hidden" name="node_id" value={node.id} />
-                  <input :if={node.type == "definition"} type="text" name="term" value={node.attrs["term"]} class="r-input" placeholder="Term" required />
-                  <input :if={node.type == "callout"} type="text" name="title" value={node.attrs["title"]} class="r-input" placeholder="Callout title" />
-                  <input :if={node.type == "code"} type="text" name="language" value={node.attrs["language"]} class="r-input" placeholder="Language (e.g. yaml, elixir)" />
-                  <textarea
-                    name="text"
-                    rows={if node.type in ["code", "figure"], do: 6, else: 3}
-                    class="r-input ed-textarea"
-                  ><%= primary_text_value(node) %></textarea>
-                  <div class="ed-row">
-                    <button type="submit" class="btn btn-primary btn-sm">Apply CRDT op</button>
-                    <button type="button" phx-click="cancel_edit" class="btn btn-sm">Cancel</button>
-                  </div>
-                </form>
-              <% else %>
-                <div class="ed-preview" phx-click="edit_node" phx-value-node-id={node.id}>
-                  <%= node_preview(node) %>
-                </div>
-              <% end %>
+              <div class="nd-content">
+                <%= case node.type do %>
+                  <% "section" -> %>
+                    <h2
+                      id={"nd-#{node.id}-heading"}
+                      class="r-heading nd-heading nd-editable"
+                      contenteditable="plaintext-only"
+                      phx-hook="DocEditable"
+                      data-node-id={node.id}
+                      data-field="heading"
+                      data-placeholder="Section heading…"
+                    ><%= node.attrs["heading"] %></h2>
+
+                  <% "paragraph" -> %>
+                    <p
+                      id={"nd-#{node.id}-text"}
+                      class="r-paragraph nd-editable"
+                      contenteditable="plaintext-only"
+                      phx-hook="DocEditable"
+                      data-node-id={node.id}
+                      data-field="text"
+                      data-placeholder="Type something…"
+                    ><%= node.attrs["text"] %></p>
+
+                  <% "comparison" -> %>
+                    <div class="r-comparison">
+                      <div
+                        id={"nd-#{node.id}-label"}
+                        class="r-comparison-label nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="label"
+                        data-placeholder="Comparison label"
+                      ><%= node.attrs["label"] %></div>
+                      <div class="r-comparison-grid">
+                        <div class="r-comparison-card r-comparison-plain">
+                          <div class="r-comparison-head">Plain English</div>
+                          <p
+                            id={"nd-#{node.id}-plain"}
+                            class="nd-editable"
+                            contenteditable="plaintext-only"
+                            phx-hook="DocEditable"
+                            data-node-id={node.id}
+                            data-field="plain"
+                            data-placeholder="Explain plainly…"
+                          ><%= node.attrs["plain"] %></p>
+                        </div>
+                        <div class="r-comparison-card r-comparison-tech">
+                          <div class="r-comparison-head">Technical</div>
+                          <p
+                            id={"nd-#{node.id}-technical"}
+                            class="nd-editable"
+                            contenteditable="plaintext-only"
+                            phx-hook="DocEditable"
+                            data-node-id={node.id}
+                            data-field="technical"
+                            data-placeholder="Technical details…"
+                          ><%= node.attrs["technical"] %></p>
+                        </div>
+                      </div>
+                    </div>
+
+                  <% "definition" -> %>
+                    <dl class="r-definition">
+                      <dt
+                        id={"nd-#{node.id}-term"}
+                        class="r-definition-term nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="term"
+                        data-placeholder="Term"
+                      ><%= node.attrs["term"] %></dt>
+                      <dd
+                        id={"nd-#{node.id}-meaning"}
+                        class="r-definition-meaning nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="meaning"
+                        data-placeholder="Meaning…"
+                      ><%= node.attrs["meaning"] %></dd>
+                    </dl>
+
+                  <% "callout" -> %>
+                    <aside class={"r-callout r-callout-#{node.attrs["kind"] || "note"}"}>
+                      <div class="r-callout-head">
+                        <span class="r-callout-kind"><%= node.attrs["kind"] || "note" %></span>
+                        <span
+                          id={"nd-#{node.id}-title"}
+                          class="r-callout-title nd-editable"
+                          contenteditable="plaintext-only"
+                          phx-hook="DocEditable"
+                          data-node-id={node.id}
+                          data-field="title"
+                          data-placeholder="Title…"
+                        ><%= node.attrs["title"] %></span>
+                      </div>
+                      <p
+                        id={"nd-#{node.id}-body"}
+                        class="nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="body"
+                        data-placeholder="Note text…"
+                      ><%= node.attrs["body"] %></p>
+                    </aside>
+
+                  <% "quote" -> %>
+                    <figure class="r-quote">
+                      <blockquote>
+                        <p
+                          id={"nd-#{node.id}-body"}
+                          class="nd-editable"
+                          contenteditable="plaintext-only"
+                          phx-hook="DocEditable"
+                          data-node-id={node.id}
+                          data-field="body"
+                          data-placeholder="Quote…"
+                        ><%= node.attrs["body"] %></p>
+                      </blockquote>
+                      <figcaption
+                        id={"nd-#{node.id}-attr"}
+                        class="r-quote-attr nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="attribution"
+                        data-placeholder="— Attribution"
+                      ><%= node.attrs["attribution"] %></figcaption>
+                    </figure>
+
+                  <% "code" -> %>
+                    <figure class="r-code-block">
+                      <div class="r-code-header">
+                        <span
+                          id={"nd-#{node.id}-filename"}
+                          class="r-code-filename nd-editable"
+                          contenteditable="plaintext-only"
+                          phx-hook="DocEditable"
+                          data-node-id={node.id}
+                          data-field="filename"
+                          data-placeholder="filename"
+                        ><%= node.attrs["filename"] %></span>
+                        <span
+                          id={"nd-#{node.id}-lang"}
+                          class="r-code-lang nd-editable"
+                          contenteditable="plaintext-only"
+                          phx-hook="DocEditable"
+                          data-node-id={node.id}
+                          data-field="language"
+                          data-placeholder="lang"
+                        ><%= node.attrs["language"] %></span>
+                      </div>
+                      <pre><code
+                        id={"nd-#{node.id}-content"}
+                        class="nd-editable nd-code-edit"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="content"
+                        spellcheck="false"
+                      ><%= node.attrs["content"] %></code></pre>
+                    </figure>
+
+                  <% "figure" -> %>
+                    <figure class="r-figure">
+                      <%= if node.attrs["diagram_format"] == "mermaid" do %>
+                        <div class="r-mermaid-wrap">
+                          <img
+                            src={"/api/v1/documents/#{@pub_id}/versions/#{@doc.latest_version}/diagrams/#{node.id}"}
+                            alt={node.attrs["alt"] || "Diagram"}
+                            class="r-mermaid-img"
+                          />
+                          <button
+                            type="button"
+                            phx-click="toggle_diagram_edit"
+                            phx-value-node-id={node.id}
+                            class="r-diagram-comment-btn"
+                            style="opacity: 1;"
+                          >
+                            <%= if @editing_diagram == node.id, do: "Close", else: "Edit diagram" %>
+                          </button>
+                        </div>
+                        <form :if={@editing_diagram == node.id} phx-submit="save_diagram" style="margin-top: 0.5rem;">
+                          <input type="hidden" name="node_id" value={node.id} />
+                          <textarea name="text" rows="5" class="r-input ed-textarea"><%= node.attrs["diagram_content"] %></textarea>
+                          <div class="ed-row" style="margin-top: 0.4rem;">
+                            <button type="submit" class="btn btn-primary btn-sm">Update diagram</button>
+                          </div>
+                        </form>
+                      <% else %>
+                        <pre class="r-diagram-pre"><%= node.attrs["diagram_content"] %></pre>
+                      <% end %>
+                      <figcaption
+                        id={"nd-#{node.id}-caption"}
+                        class="r-figure-caption nd-editable"
+                        contenteditable="plaintext-only"
+                        phx-hook="DocEditable"
+                        data-node-id={node.id}
+                        data-field="caption"
+                        data-placeholder="Add caption…"
+                      ><%= node.attrs["caption"] %></figcaption>
+                    </figure>
+
+                  <% "table" -> %>
+                    <div class="r-table-wrap">
+                      <div class="r-table-scroll">
+                        <table class="r-table">
+                          <caption :if={node.attrs["caption"]}><%= node.attrs["caption"] %></caption>
+                          <thead>
+                            <tr>
+                              <th :for={col <- node.attrs["columns"] || []}><%= col["label"] %></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            <tr :for={row <- node.attrs["rows"] || []}>
+                              <td :for={cell <- row}><%= cell %></td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+
+                  <% "list" -> %>
+                    <ul class="r-list">
+                      <li :for={item <- node.attrs["items"] || []}><%= item %></li>
+                    </ul>
+
+                  <% "chart" -> %>
+                    <figure class="r-chart">
+                      <div :if={node.attrs["title"]} class="r-chart-title"><%= node.attrs["title"] %></div>
+                      <figcaption class="r-figure-caption">Chart (edit via source XML or CLI)</figcaption>
+                    </figure>
+
+                  <% _ -> %>
+                    <p class="r-paragraph"><%= inspect(node.attrs) %></p>
+                <% end %>
+              </div>
             </div>
           <% end %>
-        </div>
 
-        <form phx-submit="insert_block" class="ed-card ed-insert">
-          <div class="ed-card-head">
-            <strong>Insert block</strong>
-            <span class="ed-id">Added directly to Grove Tree CRDT</span>
+          <div class="nd-add-bar">
+            <button type="button" phx-click="toggle_insert_menu" class="nd-add-trigger">
+              + Add block
+            </button>
+            <div :if={@insert_menu_open} class="nd-insert-menu">
+              <button type="button" phx-click="quick_insert" phx-value-type="paragraph">Text</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="section">Heading / Section</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="callout">Callout</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="definition">Definition</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="comparison">Comparison</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="code">Code</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="figure">Mermaid diagram</button>
+              <button type="button" phx-click="quick_insert" phx-value-type="quote">Quote</button>
+            </div>
           </div>
-          <div class="ed-row">
-            <select name="block_type" phx-change="change_insert_type" class="r-input" style="max-width: 170px;">
-              <option value="paragraph" selected={@new_block_type == "paragraph"}>paragraph</option>
-              <option value="section" selected={@new_block_type == "section"}>section</option>
-              <option value="code" selected={@new_block_type == "code"}>code</option>
-              <option value="callout" selected={@new_block_type == "callout"}>callout</option>
-              <option value="definition" selected={@new_block_type == "definition"}>definition</option>
-              <option value="quote" selected={@new_block_type == "quote"}>quote</option>
-              <option value="figure" selected={@new_block_type == "figure"}>figure (mermaid)</option>
-              <option value="comparison" selected={@new_block_type == "comparison"}>comparison</option>
-            </select>
-            <select name="parent_id" class="r-input" style="max-width: 240px;">
-              <option :if={@new_block_type == "section"} value="__document__">Top level (document)</option>
-              <option :for={sec <- @sections} value={sec.id} selected={@new_block_parent == sec.id}>
-                Under: <%= sec.attrs["heading"] %>
-              </option>
-            </select>
-          </div>
-          <input :if={@new_block_type == "definition"} type="text" name="term" class="r-input" placeholder="Term (e.g. Eg-walker)" />
-          <input :if={@new_block_type in ["callout", "figure"]} type="text" name="title" class="r-input" placeholder={if @new_block_type == "figure", do: "Diagram alt text", else: "Callout title"} />
-          <input :if={@new_block_type == "code"} type="text" name="language" class="r-input" placeholder="Language (e.g. yaml)" />
-          <textarea
-            name="text"
-            rows="3"
-            class="r-input"
-            placeholder={if @new_block_type == "figure", do: "flowchart LR\n  A[Start] --> B[End]", else: "Content..."}
-          ></textarea>
-          <div class="ed-row">
-            <button type="submit" class="btn btn-primary btn-sm">+ Insert <%= @new_block_type %></button>
-          </div>
-        </form>
-      </div>
+        </main>
+      </article>
     </div>
     """
   end

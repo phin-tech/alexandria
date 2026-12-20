@@ -138,6 +138,82 @@
         this._cleanup?.();
       },
     },
+
+    DocEditable: {
+      mounted() {
+        let lastSaved = this.el.innerText;
+        let timer = null;
+        let focused = false;
+
+        const save = () => {
+          const val = this.el.innerText;
+          if (val === lastSaved) return;
+          lastSaved = val;
+          this.pushEvent("inline_edit", {
+            node_id: this.el.dataset.nodeId,
+            field: this.el.dataset.field,
+            value: val,
+          });
+        };
+
+        const onFocus = () => {
+          focused = true;
+          this.pushEvent("node_focus", { node_id: this.el.dataset.nodeId });
+        };
+
+        const onInput = () => {
+          if (timer) window.clearTimeout(timer);
+          timer = window.setTimeout(save, 450);
+        };
+
+        const onBlur = () => {
+          focused = false;
+          if (timer) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          save();
+        };
+
+        const onKeyDown = (e) => {
+          const field = this.el.dataset.field;
+          const singleLine = ["title", "subtitle", "heading", "term", "label", "filename", "language", "caption", "attribution"].includes(field);
+          if (singleLine && e.key === "Enter") {
+            e.preventDefault();
+            this.el.blur();
+          }
+        };
+
+        this.el.addEventListener("focus", onFocus);
+        this.el.addEventListener("input", onInput);
+        this.el.addEventListener("blur", onBlur);
+        this.el.addEventListener("keydown", onKeyDown);
+
+        this._isFocused = () => focused;
+        this._setLastSaved = (v) => {
+          lastSaved = v;
+        };
+        this._cleanup = () => {
+          if (timer) window.clearTimeout(timer);
+          this.el.removeEventListener("focus", onFocus);
+          this.el.removeEventListener("input", onInput);
+          this.el.removeEventListener("blur", onBlur);
+          this.el.removeEventListener("keydown", onKeyDown);
+        };
+      },
+      beforeUpdate() {
+        // Never stomp on what the user is actively typing
+        if (this._isFocused?.()) {
+          return false;
+        }
+      },
+      updated() {
+        this._setLastSaved?.(this.el.innerText);
+      },
+      destroyed() {
+        this._cleanup?.();
+      },
+    },
   };
 
   const liveSocket = new window.LiveView.LiveSocket("/live", window.Phoenix.Socket, {

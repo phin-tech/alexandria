@@ -141,6 +141,16 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
     case Annotations.create(user, doc, attrs) do
       {:ok, ann} ->
+        ann =
+          if socket.assigns.role in [:author, :editor] and ann.kind in ["definition", "revision"] do
+            case Annotations.review(user, doc, ann, %{"status" => "accepted"}) do
+              {:ok, accepted} -> accepted
+              _ -> ann
+            end
+          else
+            ann
+          end
+
         ann = Alexandria.Repo.preload(ann, [:author, :reviewer])
         broadcast_annotations(socket.assigns.topic, doc.id)
         {:reply, %{ok: true, annotation: serialize_annotation(ann)}, socket}

@@ -411,17 +411,23 @@
         rel_start: composerAnchor.rel_start,
         rel_end: composerAnchor.rel_end,
       });
+      let toastMsg = 'Comment added';
       if (created && typeof created === 'object' && 'id' in created) {
         const rec = created as AnnotationRecord;
         annotations = [...annotations.filter((a) => a.id !== rec.id), rec];
         activeAnnotationId = rec.id;
         pushAnnotationsToPlugin();
+        if (rec.kind === 'definition') {
+          toastMsg = rec.status === 'accepted' ? 'Definition added' : 'Definition proposed';
+        } else if (rec.kind === 'revision') {
+          toastMsg = rec.status === 'accepted' ? 'Revision added' : 'Revision proposed';
+        }
       }
       composerAnchor = null;
       composerTop = null;
       composerTerm = '';
       composerBody = '';
-      showToast(composerKind === 'definition' ? 'Definition proposed' : composerKind === 'revision' ? 'Revision proposed' : 'Comment added');
+      showToast(toastMsg);
       scheduleLayoutCards();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to create comment', { error: true });

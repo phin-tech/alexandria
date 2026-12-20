@@ -1021,6 +1021,18 @@
 /* ── Slash Command Menu ─────────────────────────────────────────────────── */
 
 .slash-menu {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --ink: #1c1917;
+  --ink-secondary: #44403c;
+  --ink-muted: #6f6861;
+  --border: #e5e1d8;
+  --border-strong: #cfc9bc;
+  --accent-soft: #eff4ff;
+  --shadow-popover: 0 12px 32px rgba(28, 25, 23, 0.14), 0 2px 6px rgba(28, 25, 23, 0.08);
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'SF Mono', ui-monospace, 'Cascadia Code', Menlo, Monaco, Consolas, monospace;
+
   position: fixed;
   z-index: 80;
   width: 270px;
@@ -1031,7 +1043,22 @@
   background: var(--surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-popover);
+  color: var(--ink);
   font-family: var(--font-sans);
+}
+
+@media (prefers-color-scheme: dark) {
+  .slash-menu {
+    --bg: #141312;
+    --surface: #1d1b19;
+    --ink: #eceae4;
+    --ink-secondary: #cdc8bf;
+    --ink-muted: #9a938a;
+    --border: #322e29;
+    --border-strong: #49433c;
+    --accent-soft: #1a243d;
+    --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  }
 }
 
 .slash-item {

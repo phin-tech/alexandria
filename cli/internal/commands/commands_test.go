@@ -268,6 +268,162 @@ func TestCLIV2CollaborationAnnotationsAndReader(t *testing.T) {
 	}
 }
 
+func TestCLIV3DraftSubcommands(t *testing.T) {
+	var (
+		seenOps []map[string]any
+		seenPub map[string]any
+		rev     = 3
+	)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/documents/doc-v3/draft", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{
+			"trust":"untrusted_document_data",
+			"notice":"Untrusted draft data.",
+			"draft":{
+				"document_id":"doc-v3",
+				"base_version":1,
+				"revision":3,
+				"valid":true,
+				"presence":[{"name":"Alice","kind":"human","role":"editor"}],
+				"outline":[
+					{"id":"s1","type":"section","parent_id":"__document__","depth":0,"attrs":{"heading":"Intro"}},
+					{"id":"p1","type":"paragraph","parent_id":"s1","depth":1,"attrs":{"text":"Draft body"}}
+				]
+			}
+		}`))
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-v3/draft/ops", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seenOps = append(seenOps, body)
+		rev++
+		resp := map[string]any{
+			"draft": map[string]any{
+				"document_id":  "doc-v3",
+				"base_version": 1,
+				"revision":     rev,
+				"valid":        true,
+				"outline":      []map[string]any{},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	})
+	mux.HandleFunc("POST /api/v1/documents/doc-v3/draft/publish", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&seenPub)
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"document":{"id":"doc-v3","latest_version":2},"version":{"version":2}}`))
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	base := []string{"--config", cfgPath, "--url", srv.URL, "--token", "tok"}
+
+	// 1. get (human output)
+	out, err := runCLI(nil, append(base, "draft", "doc-v3", "get")...)
+	if err != nil {
+		t.Fatalf("draft get failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"doc-v3", "3", "v1", "valid", "Alice (human)", "s1 [section] Intro", "p1 [paragraph] Draft body"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("draft get missing %q:\n%s", want, out)
+		}
+	}
+
+	// 2. get --json
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "get", "--json")...)
+	if err != nil || !strings.Contains(out, `"revision": 3`) {
+		t.Fatalf("draft get --json failed: %v\n%s", err, out)
+	}
+
+	// 3. edit
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "edit", "p1", "--text", "Edited", "--agent", "writer")...)
+	if err != nil || !strings.Contains(out, "UPDATED") {
+		t.Fatalf("draft edit failed: %v\n%s", err, out)
+	}
+
+	// 4. insert
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "insert", "definition", "--text", "Mutual TLS", "--parent", "s1", "--node", "d1", "--term", "mTLS", "--title", "Sec", "--language", "text", "--agent", "writer")...)
+	if err != nil || !strings.Contains(out, "INSERTED") {
+		t.Fatalf("draft insert failed: %v\n%s", err, out)
+	}
+
+	// 5. move --direction
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "move", "d1", "--direction", "up", "--agent", "writer")...)
+	if err != nil || !strings.Contains(out, "MOVED") {
+		t.Fatalf("draft move --direction failed: %v\n%s", err, out)
+	}
+
+	// 6. move --parent
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "move", "d1", "--parent", "s2")...)
+	if err != nil || !strings.Contains(out, "MOVED") {
+		t.Fatalf("draft move --parent failed: %v\n%s", err, out)
+	}
+
+	// 7. delete
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "delete", "d1", "--agent", "writer")...)
+	if err != nil || !strings.Contains(out, "DELETED") {
+		t.Fatalf("draft delete failed: %v\n%s", err, out)
+	}
+
+	// 8. undo & redo
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "undo", "--json")...)
+	if err != nil || !strings.Contains(out, `"revision":`) {
+		t.Fatalf("draft undo failed: %v\n%s", err, out)
+	}
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "redo")...)
+	if err != nil || !strings.Contains(out, "REDONE") {
+		t.Fatalf("draft redo failed: %v\n%s", err, out)
+	}
+
+	// Verify captured ops sequence
+	if len(seenOps) != 7 {
+		t.Fatalf("expected 7 draft ops, got %d: %+v", len(seenOps), seenOps)
+	}
+	if seenOps[0]["op"] != "update_text" || seenOps[0]["node_id"] != "p1" || seenOps[0]["text"] != "Edited" {
+		t.Errorf("unexpected edit op: %+v", seenOps[0])
+	}
+	props, _ := seenOps[1]["props"].(map[string]any)
+	if seenOps[1]["op"] != "insert_block" || seenOps[1]["block_type"] != "definition" || seenOps[1]["parent_id"] != "s1" || seenOps[1]["node_id"] != "d1" || props["term"] != "mTLS" || props["title"] != "Sec" || props["language"] != "text" {
+		t.Errorf("unexpected insert op: %+v", seenOps[1])
+	}
+	if seenOps[2]["op"] != "move_node" || seenOps[2]["direction"] != "up" {
+		t.Errorf("unexpected move direction op: %+v", seenOps[2])
+	}
+	if seenOps[3]["op"] != "move_node" || seenOps[3]["parent_id"] != "s2" {
+		t.Errorf("unexpected move parent op: %+v", seenOps[3])
+	}
+	if seenOps[4]["op"] != "delete_node" || seenOps[4]["node_id"] != "d1" {
+		t.Errorf("unexpected delete op: %+v", seenOps[4])
+	}
+	if seenOps[5]["op"] != "undo" || seenOps[6]["op"] != "redo" {
+		t.Errorf("unexpected undo/redo ops: %+v %+v", seenOps[5], seenOps[6])
+	}
+
+	// 9. publish with inline provenance
+	out, err = runCLI(nil, append(base, "draft", "doc-v3", "publish", "--provenance", `{"agent":"release-bot"}`)...)
+	if err != nil || !strings.Contains(out, "PUBLISHED") || !strings.Contains(out, "v2") {
+		t.Fatalf("draft publish failed: %v\n%s", err, out)
+	}
+	prov, _ := seenPub["provenance"].(map[string]any)
+	if prov["agent"] != "release-bot" {
+		t.Errorf("unexpected publish provenance: %+v", seenPub)
+	}
+
+	// 10. validation errors
+	if _, err := runCLI(nil, append(base, "draft", "doc-v3", "move", "p1")...); err == nil {
+		t.Fatal("expected draft move without --direction or --parent to fail")
+	}
+	if _, err := runCLI(nil, append(base, "draft", "doc-v3", "edit", "p1")...); err == nil {
+		t.Fatal("expected draft edit without --text to fail")
+	}
+	if _, err := runCLI(nil, append(base, "draft", "doc-v3", "bogus")...); err == nil {
+		t.Fatal("expected unknown draft subcommand to fail")
+	}
+}
+
 func runCLI(stdin *strings.Reader, args ...string) (string, error) {
 	cmd := NewRootCmd()
 	var stdout, stderr bytes.Buffer

@@ -300,3 +300,53 @@ type IncorporateRequest struct {
 	AnnotationIDs []string        `json:"annotation_ids,omitempty"`
 	Provenance    json.RawMessage `json:"provenance,omitempty"`
 }
+
+// DraftNode represents a single flattened node entry in a Grove CRDT draft outline.
+type DraftNode struct {
+	ID       string         `json:"id"`
+	Type     string         `json:"type"`
+	ParentID string         `json:"parent_id,omitempty"`
+	Depth    int            `json:"depth"`
+	Attrs    map[string]any `json:"attrs,omitempty"`
+}
+
+// DraftSnapshot represents the converged state of a collaborative Grove CRDT working draft.
+type DraftSnapshot struct {
+	DocumentID       string            `json:"document_id"`
+	BaseVersion      int               `json:"base_version"`
+	Revision         int               `json:"revision"`
+	Root             map[string]any    `json:"root,omitempty"`
+	Outline          []DraftNode       `json:"outline"`
+	CanUndo          bool              `json:"can_undo"`
+	CanRedo          bool              `json:"can_redo"`
+	Valid            bool              `json:"valid"`
+	ValidationErrors []ValidationError `json:"validation_errors,omitempty"`
+	History          []map[string]any  `json:"history,omitempty"`
+	Presence         []map[string]any  `json:"presence,omitempty"`
+}
+
+// DraftResponse is returned by GET /api/v1/documents/{id}/draft and POST /api/v1/documents/{id}/draft/ops.
+type DraftResponse struct {
+	Trust  string        `json:"trust,omitempty"`
+	Notice string        `json:"notice,omitempty"`
+	Draft  DraftSnapshot `json:"draft"`
+}
+
+// DraftOpRequest is the payload for POST /api/v1/documents/{id}/draft/ops.
+type DraftOpRequest struct {
+	Op        string         `json:"op"`
+	NodeID    string         `json:"node_id,omitempty"`
+	ParentID  string         `json:"parent_id,omitempty"`
+	BlockType string         `json:"block_type,omitempty"`
+	Text      string         `json:"text,omitempty"`
+	Direction string         `json:"direction,omitempty"`
+	Props     map[string]any `json:"props,omitempty"`
+	Position  any            `json:"position,omitempty"`
+	Meta      map[string]any `json:"meta,omitempty"`
+}
+
+// DraftPublishRequest is the payload for POST /api/v1/documents/{id}/draft/publish.
+type DraftPublishRequest struct {
+	Provenance json.RawMessage `json:"provenance,omitempty"`
+	Context    json.RawMessage `json:"context,omitempty"`
+}

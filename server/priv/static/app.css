@@ -2432,3 +2432,46 @@ a:hover {
   background: #16a34a;
   color: #ffffff;
 }
+
+/* Inline Anchor Quote Highlights (Google Docs / Notion style) */
+.r-quote-mark {
+  background: color-mix(in srgb, var(--warn-bg) 95%, #f59e0b 28%);
+  color: inherit;
+  border-bottom: 2px solid color-mix(in srgb, var(--warn-ink) 55%, transparent);
+  border-radius: 2px;
+  padding: 0.04em 0.1em;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.r-quote-mark:hover {
+  background: color-mix(in srgb, var(--warn-bg) 80%, #f59e0b 45%);
+}
+
+.r-quote-mark-accepted,
+.r-quote-mark-revised {
+  background: color-mix(in srgb, var(--ok-bg) 92%, #22c55e 22%);
+  border-bottom-color: color-mix(in srgb, var(--ok-ink) 50%, transparent);
+}
+
+.r-node-active .r-quote-mark-open {
+  background: color-mix(in srgb, var(--warn-bg) 65%, #f59e0b 55%);
+  border-bottom-color: #d97706;
+}
+
+.r-node-active .r-quote-mark-accepted,
+.r-node-active .r-quote-mark-revised {
+  background: color-mix(in srgb, var(--ok-bg) 70%, #22c55e 38%);
+  border-bottom-color: #16a34a;
+}
+
+.r-node:hover > .r-node-content .r-paragraph,
+.r-node:hover > .r-node-content .r-heading {
+  text-decoration: none;
+}
+
+/* Smooth Notion/Google Docs focus card elevation when a comment thread is open */
+.r-node-active .r-popover {
+  border-color: var(--accent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16), 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}

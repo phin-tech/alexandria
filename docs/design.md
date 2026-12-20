@@ -137,7 +137,7 @@ The CRDT implementation selected for V3 is **`grove` `0.2.0`** (pure Elixir, bui
 | `y_ex` `0.15.0` (Yjs/`yrs`) | Maps/arrays only (no native tree move) | Production-hardened rich text (`Y.Text` deltas) | Mature `Y.UndoManager` | Rustler NIF (`rustler_precompiled`) | Keep as fallback if inline character-level rich text is later required |
 | Loro | First-class moveable tree + fractional indexing | Rich text + tree | Built-in `UndoManager` | Rust/WASM (no mature Elixir binding) | Strong option if browser-local offline editing becomes a priority |
 
-Note: `grove 0.2.0` does not yet ship a public node-delete/tombstone-GC primitive; Alexandria models collaborative deletion as a soft `deleted: true` attribute filtered during AST/XML projection (and cleanly reversible via `Grove.Tree.undo/1`). Converged working drafts are always validated against the v1.0 XML schema before publishing a new immutable snapshot.
+The note on `grove 0.2.0` tombstones: Alexandria models collaborative deletion via `Grove.Node.delete/1` tombstones filtered during AST/XML projection (cleanly reversible via `Grove.Tree.undo/1`). Converged working drafts are always validated against the v1.0 XML schema before publishing a new immutable snapshot.
 
 ## Authentication and identity
 
@@ -163,4 +163,6 @@ Alexandria supports pluggable authentication using established, audited librarie
 
 ## Decisions remaining
 
-The exact XML vocabulary and schema validation technology, Svelte rendering deployment, production OIDC provider setup and group-based sharing ACLs, storage adapters, annotation anchoring details, agent editing protocol, CRDT implementation, and open-source license remain to be specified.
+Production external integrations (live S3/R2/MinIO adapter via `ex_aws_s3`, live Okta/Entra ID OIDC provider setup, standalone JWT/JWKS validation, CLI RFC 8628 SSO login, and OIDC `groups` claim mapping to document RBAC), optional inline character-level rich-text CRDT editing, and the open-source license remain to be configured/selected.
+
+Decided in V1–V3: XML Schema v1.0 (`spec/schema/document-v1.xsd`), standalone Svelte 5 SSR + `beautiful-mermaid` SVG renderer, `assent` (`Assent.Strategy.OIDC`) for browser OIDC, `anubis_mcp` for Streamable HTTP MCP, `author`/`editor`/`commenter`/`viewer` per-document RBAC, and `grove 0.2.0` as the V3 Tree CRDT.

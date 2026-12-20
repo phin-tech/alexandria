@@ -1,7 +1,10 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -417,4 +420,361 @@ func newIncorporateCmd(state *appState) *cobra.Command {
 	cmd.Flags().StringSliceVar(&ids, "ids", nil, "Comma-separated annotation IDs to incorporate (default: all eligible)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output response as JSON")
 	return cmd
+}
+
+func newDraftCmd(state *appState) *cobra.Command {
+	var (
+		text           string
+		parentID       string
+		nodeID         string
+		term           string
+		title          string
+		language       string
+		direction      string
+		agent          string
+		provenanceFlag string
+		asJSON         bool
+	)
+
+	cmd := &cobra.Command{
+		Use:   "draft <doc-id> <get|edit|insert|move|delete|undo|redo|publish> ...",
+		Short: "Inspect and collaboratively edit a Grove CRDT working draft",
+		Long: `Inspect, edit, and publish a collaborative Grove CRDT working draft.
+
+Subcommands:
+  draft <doc-id> get
+  draft <doc-id> edit <node-id> --text "..."
+  draft <doc-id> insert <block-type> --text "..." [--parent <id>] [--node <id>] [--term <term>] [--title <title>] [--language <lang>]
+  draft <doc-id> move <node-id> (--direction up|down | --parent <id>)
+  draft <doc-id> delete <node-id>
+  draft <doc-id> undo
+  draft <doc-id> redo
+  draft <doc-id> publish [--provenance <json|file>]`,
+		Args: cobra.MinimumNArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			docID := args[0]
+			sub := strings.ToLower(args[1])
+
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			w := cmd.OutOrStdout()
+
+			meta := map[string]any(nil)
+			if strings.TrimSpace(agent) != "" {
+				meta = map[string]any{"agent": agent, "actor": agent}
+			}
+
+			switch sub {
+			case "get":
+				if len(args) != 2 {
+					return fmt.Errorf("usage: draft <doc-id> get")
+				}
+				res, err := c.GetDraft(ctx, docID)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				printDraftSnapshot(w, res.Draft)
+				return nil
+
+			case "edit":
+				if len(args) != 3 {
+					return fmt.Errorf("usage: draft <doc-id> edit <node-id> --text \"...\"")
+				}
+				if !cmd.Flags().Changed("text") {
+					return fmt.Errorf("--text is required for draft edit")
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, client.DraftOpRequest{
+					Op:     "update_text",
+					NodeID: args[2],
+					Text:   text,
+					Meta:   meta,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d (%s)\n", styleOK.Render("UPDATED"), res.Draft.Revision, args[2])
+				return nil
+
+			case "insert":
+				if len(args) != 3 {
+					return fmt.Errorf("usage: draft <doc-id> insert <block-type> --text \"...\"")
+				}
+				blockType := strings.ToLower(args[2])
+				props := map[string]any{}
+				if term != "" {
+					props["term"] = term
+				}
+				if title != "" {
+					props["title"] = title
+				}
+				if language != "" {
+					props["language"] = language
+				}
+				req := client.DraftOpRequest{
+					Op:        "insert_block",
+					BlockType: blockType,
+					NodeID:    nodeID,
+					ParentID:  parentID,
+					Text:      text,
+					Meta:      meta,
+				}
+				if len(props) > 0 {
+					req.Props = props
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, req)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d (%s)\n", styleOK.Render("INSERTED"), res.Draft.Revision, blockType)
+				return nil
+
+			case "move":
+				if len(args) != 3 {
+					return fmt.Errorf("usage: draft <doc-id> move <node-id> (--direction up|down | --parent <id>)")
+				}
+				dir := strings.ToLower(strings.TrimSpace(direction))
+				if dir == "" && strings.TrimSpace(parentID) == "" {
+					return fmt.Errorf("draft move requires either --direction up|down or --parent <id>")
+				}
+				if dir != "" && dir != "up" && dir != "down" {
+					return fmt.Errorf("invalid --direction %q (expected up or down)", direction)
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, client.DraftOpRequest{
+					Op:        "move_node",
+					NodeID:    args[2],
+					Direction: dir,
+					ParentID:  parentID,
+					Meta:      meta,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d (%s)\n", styleOK.Render("MOVED"), res.Draft.Revision, args[2])
+				return nil
+
+			case "delete":
+				if len(args) != 3 {
+					return fmt.Errorf("usage: draft <doc-id> delete <node-id>")
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, client.DraftOpRequest{
+					Op:     "delete_node",
+					NodeID: args[2],
+					Meta:   meta,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d (%s)\n", styleOK.Render("DELETED"), res.Draft.Revision, args[2])
+				return nil
+
+			case "undo":
+				if len(args) != 2 {
+					return fmt.Errorf("usage: draft <doc-id> undo")
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, client.DraftOpRequest{Op: "undo", Meta: meta})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d\n", styleOK.Render("UNDONE"), res.Draft.Revision)
+				return nil
+
+			case "redo":
+				if len(args) != 2 {
+					return fmt.Errorf("usage: draft <doc-id> redo")
+				}
+				res, err := c.ApplyDraftOp(ctx, docID, client.DraftOpRequest{Op: "redo", Meta: meta})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s rev %d\n", styleOK.Render("REDONE"), res.Draft.Revision)
+				return nil
+
+			case "publish":
+				if len(args) != 2 {
+					return fmt.Errorf("usage: draft <doc-id> publish [--provenance <json|file>]")
+				}
+				var prov json.RawMessage
+				if trimmed := strings.TrimSpace(provenanceFlag); trimmed != "" {
+					if strings.HasPrefix(trimmed, "{") {
+						if !json.Valid([]byte(trimmed)) {
+							return fmt.Errorf("--provenance is not valid JSON")
+						}
+						prov = json.RawMessage(trimmed)
+					} else {
+						raw, err := os.ReadFile(trimmed)
+						if err != nil {
+							return fmt.Errorf("read provenance file %s: %w", trimmed, err)
+						}
+						if !json.Valid(raw) {
+							return fmt.Errorf("provenance file %s is not valid JSON", trimmed)
+						}
+						prov = json.RawMessage(raw)
+					}
+				}
+				res, err := c.PublishDraft(ctx, docID, client.DraftPublishRequest{
+					Provenance: prov,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					if len(res.Raw) > 0 {
+						_, _ = fmt.Fprintln(w, prettyJSONBytes(res.Raw))
+						return nil
+					}
+					return writeJSON(w, res)
+				}
+				_, _ = fmt.Fprintf(w, "%s\n", styleOK.Render("PUBLISHED"))
+				if res.Document.ID != "" {
+					_, _ = fmt.Fprintf(w, "  %s\n", formatKV("Document", res.Document.ID))
+				}
+				ver := res.Version.Version
+				if ver == 0 {
+					ver = res.Document.EffectiveVersion()
+				}
+				if ver > 0 {
+					_, _ = fmt.Fprintf(w, "  %s\n", formatKV("Version", fmt.Sprintf("v%d", ver)))
+				}
+				return nil
+
+			default:
+				return fmt.Errorf("unknown draft subcommand %q (expected get, edit, insert, move, delete, undo, redo, or publish)", args[1])
+			}
+		},
+	}
+
+	cmd.Flags().StringVar(&text, "text", "", "Text content for edit or insert")
+	cmd.Flags().StringVar(&parentID, "parent", "", "Parent section ID for insert or move")
+	cmd.Flags().StringVar(&nodeID, "node", "", "Explicit node ID for insert")
+	cmd.Flags().StringVar(&term, "term", "", "Term attribute for insert (e.g. definition)")
+	cmd.Flags().StringVar(&title, "title", "", "Title attribute for insert (e.g. callout)")
+	cmd.Flags().StringVar(&language, "language", "", "Language attribute for insert (e.g. code)")
+	cmd.Flags().StringVar(&direction, "direction", "", "Sibling move direction: up or down")
+	cmd.Flags().StringVar(&agent, "agent", "", "Optional agent name for operation audit trail")
+	cmd.Flags().StringVar(&provenanceFlag, "provenance", "", "Inline JSON object or file path containing provenance for publish")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output response as JSON")
+	return cmd
+}
+
+func printDraftSnapshot(w io.Writer, snap client.DraftSnapshot) {
+	status := styleOK.Render("valid")
+	if !snap.Valid {
+		status = styleErr.Render(fmt.Sprintf("invalid (%d errors)", len(snap.ValidationErrors)))
+	}
+	_, _ = fmt.Fprintf(w, "%s\n", formatKV("Document", snap.DocumentID))
+	_, _ = fmt.Fprintf(w, "%s\n", formatKV("Revision", fmt.Sprintf("%d", snap.Revision)))
+	_, _ = fmt.Fprintf(w, "%s\n", formatKV("Base Version", fmt.Sprintf("v%d", snap.BaseVersion)))
+	_, _ = fmt.Fprintf(w, "%s\n", formatKV("Validation", status))
+
+	if len(snap.Presence) > 0 {
+		names := make([]string, 0, len(snap.Presence))
+		for _, p := range snap.Presence {
+			name, _ := p["name"].(string)
+			kind, _ := p["kind"].(string)
+			if name == "" {
+				name = "Collaborator"
+			}
+			if kind != "" {
+				names = append(names, fmt.Sprintf("%s (%s)", name, kind))
+			} else {
+				names = append(names, name)
+			}
+		}
+		_, _ = fmt.Fprintf(w, "%s\n", formatKV("Presence", strings.Join(names, ", ")))
+	} else {
+		_, _ = fmt.Fprintf(w, "%s\n", formatKV("Presence", "none"))
+	}
+
+	if !snap.Valid && len(snap.ValidationErrors) > 0 {
+		_, _ = fmt.Fprintln(w, "Errors:")
+		for _, e := range snap.ValidationErrors {
+			_, _ = fmt.Fprintf(w, "  - %s\n", e.String())
+		}
+	}
+
+	_, _ = fmt.Fprintln(w, "Outline:")
+	if len(snap.Outline) == 0 {
+		_, _ = fmt.Fprintln(w, styleDim.Render("  (empty)"))
+		return
+	}
+	for _, n := range snap.Outline {
+		indent := strings.Repeat("  ", n.Depth+1)
+		preview := draftNodePreview(n)
+		if preview != "" {
+			_, _ = fmt.Fprintf(w, "%s%s [%s] %s\n", indent, styleAccent.Render(n.ID), n.Type, preview)
+		} else {
+			_, _ = fmt.Fprintf(w, "%s%s [%s]\n", indent, styleAccent.Render(n.ID), n.Type)
+		}
+	}
+}
+
+func draftNodePreview(n client.DraftNode) string {
+	var raw string
+	switch n.Type {
+	case "section":
+		raw, _ = n.Attrs["heading"].(string)
+	case "code":
+		raw, _ = n.Attrs["content"].(string)
+	case "definition":
+		t, _ := n.Attrs["term"].(string)
+		m, _ := n.Attrs["meaning"].(string)
+		if t != "" && m != "" {
+			raw = t + ": " + m
+		} else if t != "" {
+			raw = t
+		} else {
+			raw = m
+		}
+	case "callout":
+		t, _ := n.Attrs["title"].(string)
+		b, _ := n.Attrs["body"].(string)
+		if t != "" && b != "" {
+			raw = t + ": " + b
+		} else if t != "" {
+			raw = t
+		} else {
+			raw = b
+		}
+	case "quote":
+		raw, _ = n.Attrs["body"].(string)
+	case "figure":
+		raw, _ = n.Attrs["alt"].(string)
+	case "comparison":
+		raw, _ = n.Attrs["label"].(string)
+	case "table":
+		raw, _ = n.Attrs["caption"].(string)
+	case "chart":
+		raw, _ = n.Attrs["title"].(string)
+	default:
+		raw, _ = n.Attrs["text"].(string)
+	}
+	clean := strings.ReplaceAll(strings.TrimSpace(raw), "\n", " ")
+	if len(clean) > 72 {
+		return clean[:69] + "..."
+	}
+	return clean
 }

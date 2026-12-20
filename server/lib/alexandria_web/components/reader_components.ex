@@ -677,39 +677,48 @@ defmodule AlexandriaWeb.ReaderComponents do
   attr :can_comment, :boolean, default: false
 
   def block_node(%{block: %{"type" => "paragraph"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <p class="r-paragraph" id={@block["id"]} data-node-id={@block["id"]}>
-      <.inline_nodes nodes={@block["children"] || []} glossary={@glossary} />
+      <.inline_nodes nodes={@block["children"] || []} glossary={@glossary} highlights={@highlights} />
     </p>
     """
   end
 
   def block_node(%{block: %{"type" => "list"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <%= if @block["ordered"] do %>
       <ol class="r-list" id={@block["id"]} data-node-id={@block["id"]}>
-        <li :for={item <- @block["items"] || []}><.inline_nodes nodes={item} glossary={@glossary} /></li>
+        <li :for={item <- @block["items"] || []}><.inline_nodes nodes={item} glossary={@glossary} highlights={@highlights} /></li>
       </ol>
     <% else %>
       <ul class="r-list" id={@block["id"]} data-node-id={@block["id"]}>
-        <li :for={item <- @block["items"] || []}><.inline_nodes nodes={item} glossary={@glossary} /></li>
+        <li :for={item <- @block["items"] || []}><.inline_nodes nodes={item} glossary={@glossary} highlights={@highlights} /></li>
       </ul>
     <% end %>
     """
   end
 
   def block_node(%{block: %{"type" => "comparison"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <div class="r-comparison" id={@block["id"]} data-node-id={@block["id"]}>
       <div :if={@block["label"]} class="r-comparison-label"><%= @block["label"] %></div>
       <div class="r-comparison-grid">
         <div class="r-comparison-card r-comparison-plain">
           <div class="r-comparison-head">Plain English</div>
-          <p><.inline_nodes nodes={@block["plain"] || []} glossary={@glossary} /></p>
+          <p><.inline_nodes nodes={@block["plain"] || []} glossary={@glossary} highlights={@highlights} /></p>
         </div>
         <div class="r-comparison-card r-comparison-tech">
           <div class="r-comparison-head">Technical</div>
-          <p><.inline_nodes nodes={@block["technical"] || []} glossary={@glossary} /></p>
+          <p><.inline_nodes nodes={@block["technical"] || []} glossary={@glossary} highlights={@highlights} /></p>
         </div>
       </div>
     </div>
@@ -789,18 +798,23 @@ defmodule AlexandriaWeb.ReaderComponents do
         <% end %>
       <% end %>
       <figcaption :if={@block["caption"] && @block["caption"] != []} class="r-figure-caption">
-        <.inline_nodes nodes={@block["caption"]} glossary={@glossary} />
+        <.inline_nodes nodes={@block["caption"]} glossary={@glossary} highlights={extract_quote_highlights(@threads, @block["id"])} />
       </figcaption>
     </figure>
     """
   end
 
   def block_node(%{block: %{"type" => "table"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <div class="r-table-wrap" id={@block["id"]} data-node-id={@block["id"]}>
       <div class="r-table-scroll">
         <table class="r-table">
-          <caption :if={@block["caption"]}><%= @block["caption"] %></caption>
+          <caption :if={@block["caption"]}>
+            <.inline_nodes nodes={[%{"type" => "text", "text" => @block["caption"]}]} glossary={@glossary} highlights={@highlights} />
+          </caption>
           <thead>
             <tr>
               <th :for={col <- @block["columns"] || []} class={"align-#{col["align"] || "left"}"}>
@@ -814,7 +828,7 @@ defmodule AlexandriaWeb.ReaderComponents do
                 :for={{cell, idx} <- Enum.with_index(row)}
                 class={"align-#{get_in(@block, ["columns", Access.at(idx), "align"]) || "left"}"}
               >
-                <.inline_nodes nodes={cell} glossary={@glossary} />
+                <.inline_nodes nodes={cell} glossary={@glossary} highlights={@highlights} />
               </td>
             </tr>
           </tbody>
@@ -871,7 +885,8 @@ defmodule AlexandriaWeb.ReaderComponents do
 
   def block_node(%{block: %{"type" => "callout"}} = assigns) do
     kind = assigns.block["kind"] || "note"
-    assigns = assign(assigns, :kind, kind)
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assigns |> assign(:kind, kind) |> assign(:highlights, highlights)
 
     ~H"""
     <aside class={"r-callout r-callout-#{@kind}"} id={@block["id"]} data-node-id={@block["id"]}>
@@ -880,29 +895,35 @@ defmodule AlexandriaWeb.ReaderComponents do
         <span :if={@block["title"]} class="r-callout-title"><%= @block["title"] %></span>
       </div>
       <p :for={para <- @block["paragraphs"] || []}>
-        <.inline_nodes nodes={para} glossary={@glossary} />
+        <.inline_nodes nodes={para} glossary={@glossary} highlights={@highlights} />
       </p>
     </aside>
     """
   end
 
   def block_node(%{block: %{"type" => "definition"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <dl class="r-definition" id={@block["id"]} data-node-id={@block["id"]}>
       <dt class="r-definition-term"><%= @block["term"] %></dt>
       <dd class="r-definition-meaning">
-        <.inline_nodes nodes={@block["meaning"] || []} glossary={@glossary} />
+        <.inline_nodes nodes={@block["meaning"] || []} glossary={@glossary} highlights={@highlights} />
       </dd>
     </dl>
     """
   end
 
   def block_node(%{block: %{"type" => "quote"}} = assigns) do
+    highlights = extract_quote_highlights(assigns.threads, assigns.block["id"])
+    assigns = assign(assigns, :highlights, highlights)
+
     ~H"""
     <figure class="r-quote" id={@block["id"]} data-node-id={@block["id"]}>
       <blockquote>
         <p :for={para <- @block["paragraphs"] || []}>
-          <.inline_nodes nodes={para} glossary={@glossary} />
+          <.inline_nodes nodes={para} glossary={@glossary} highlights={@highlights} />
         </p>
       </blockquote>
       <figcaption :if={@block["attribution"]} class="r-quote-attr">— <%= @block["attribution"] %></figcaption>
@@ -936,30 +957,94 @@ defmodule AlexandriaWeb.ReaderComponents do
 
   defp extract_diagram_pins(_), do: []
 
+  defp extract_quote_highlights(threads, node_id) when is_list(threads) do
+    threads
+    |> Enum.flat_map(fn %{root: ann} ->
+      q = ann.anchor_quote
+
+      if is_binary(q) and String.length(String.trim(q)) >= 2 and
+           not String.starts_with?(q, "Diagram pin (") do
+        [%{quote: String.trim(q), status: ann.status, node_id: node_id, label: ann.body}]
+      else
+        []
+      end
+    end)
+    |> Enum.sort_by(&(-String.length(&1.quote)))
+  end
+
+  defp extract_quote_highlights(_, _), do: []
+
+  defp split_with_highlights(text, []), do: [{:plain, text}]
+
+  defp split_with_highlights(text, highlights) when is_binary(text) do
+    Enum.reduce(highlights, [{:plain, text}], fn hl, segments ->
+      Enum.flat_map(segments, fn
+        {:plain, chunk} ->
+          split_once_insensitive(chunk, hl)
+
+        other ->
+          [other]
+      end)
+    end)
+  end
+
+  defp split_once_insensitive(chunk, %{quote: q} = hl) do
+    case Regex.compile("(#{Regex.escape(q)})", "iu") do
+      {:ok, re} ->
+        case Regex.split(re, chunk, include_captures: true, parts: 3) do
+          [matched] -> [{:plain, matched}]
+          [before, matched, after_txt] ->
+            [{:plain, before}, {:highlight, matched, hl}, {:plain, after_txt}]
+            |> Enum.reject(fn
+              {:plain, ""} -> true
+              _ -> false
+            end)
+          _ ->
+            [{:plain, chunk}]
+        end
+
+      _ ->
+        [{:plain, chunk}]
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Inline Nodes with Glossary & Accepted-Definition Hover Tooltips
   # ---------------------------------------------------------------------------
 
   attr :nodes, :list, required: true
   attr :glossary, :map, required: true
+  attr :highlights, :list, default: []
 
   def inline_nodes(assigns) do
     ~H"""
     <%= for node <- @nodes do %>
       <%= case node["type"] do %>
         <% "text" -> %>
-          <%= for seg <- split_text(node["text"] || "", @glossary) do %>
-            <%= case seg do %>
-              <% {:match, label, entry} -> %>
-                <.term_tooltip label={label} entry={entry} />
-              <% {:text, txt} -> %>
-                <%= txt %>
+          <%= for hseg <- split_with_highlights(node["text"] || "", @highlights) do %>
+            <%= case hseg do %>
+              <% {:highlight, matched, hl} -> %>
+                <mark
+                  class={"r-quote-mark r-quote-mark-#{hl.status}"}
+                  phx-click="toggle_node"
+                  phx-value-node-id={hl.node_id}
+                  title={hl.label}
+                ><%= matched %></mark>
+              <% {:plain, chunk} -> %>
+                <%= for seg <- split_text(chunk, @glossary) do %>
+                  <%= case seg do %>
+                    <% {:match, label, entry} -> %>
+                      <.term_tooltip label={label} entry={entry} />
+                    <% {:text, txt} -> %>
+                      <%= txt %>
+                  <% end %>
+                <% end %>
             <% end %>
           <% end %>
         <% "strong" -> %>
-          <strong><.inline_nodes nodes={node["children"] || []} glossary={@glossary} /></strong>
+          <strong><.inline_nodes nodes={node["children"] || []} glossary={@glossary} highlights={@highlights} /></strong>
         <% "em" -> %>
-          <em><.inline_nodes nodes={node["children"] || []} glossary={@glossary} /></em>
+          <em><.inline_nodes nodes={node["children"] || []} glossary={@glossary} highlights={@highlights} /></em>
         <% "code" -> %>
           <code class="r-inline-code"><%= node["text"] %></code>
         <% "link" -> %>

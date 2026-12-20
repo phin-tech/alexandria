@@ -251,10 +251,21 @@
     }, 'alexandria-seed');
   }
 
+  function isDocEffectivelyEmpty(fragment: Y.XmlFragment): boolean {
+    if (fragment.length === 0) return true;
+    if (fragment.length === 1 && !metaMap?.has('title')) {
+      const first = fragment.get(0);
+      if (first instanceof Y.XmlElement && first.nodeName === 'paragraph' && first.length === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function seedContentIfEmpty() {
     if (!editor || !ydoc || editor.isDestroyed) return;
     const fragment = ydoc.getXmlFragment('content');
-    if (fragment.length === 0) {
+    if (isDocEffectivelyEmpty(fragment)) {
       if (!canEdit && syncStatus === 'synced') {
         syncTitleFromMap();
         return;
@@ -509,7 +520,17 @@
       syncStatus = 'syncing';
       try {
         const socketUrl = config.socketUrl ?? '/collab';
-        const params = config.socketToken ? { token: config.socketToken } : {};
+        const params: Record<string, string> = {};
+        if (config.socketToken) {
+          params.token = config.socketToken;
+        }
+        const csrfToken =
+          config.csrfToken ??
+          document.querySelector("meta[name='csrf-token']")?.getAttribute('content') ??
+          '';
+        if (csrfToken) {
+          params._csrf_token = csrfToken;
+        }
         phoenixSocket = new Socket(socketUrl, {
           params,
           reconnectAfterMs: (tries: number) => Math.min(10000, [1000, 2000, 5000][tries - 1] ?? 10000),

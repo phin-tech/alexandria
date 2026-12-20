@@ -265,6 +265,7 @@ export interface EditorConfig {
   user: EditorUser;
   socketToken?: string;
   socketUrl?: string;
+  csrfToken?: string;
   version?: number;
   initialAst: DocumentAST;
   annotations: AnnotationRecord[];

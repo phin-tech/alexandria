@@ -9,6 +9,9 @@ interface MountedExports {
 }
 
 export function mount(el: HTMLElement, config: EditorConfig): EditorHandle {
+  // Replace loading placeholder instead of appending beneath it.
+  el.replaceChildren();
+
   const instance = svelteMount(EditorApp, {
     target: el,
     props: { config },

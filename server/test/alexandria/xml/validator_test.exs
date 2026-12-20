@@ -313,5 +313,21 @@ defmodule Alexandria.XML.ValidatorTest do
       assert {:error, [err | _]} = Validator.validate(big)
       assert err.code == "size_limit_exceeded"
     end
+
+    test "accepts multibyte UTF-8 characters including em-dash, curly quotes, accents, and emoji" do
+      xml = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <document version="1.0">
+        <title>Architecture — Café Notes 🚀</title>
+        <section>
+          <heading>Overview</heading>
+          <paragraph>Use “ambient mode” — it removes sidecars &amp; lowers overhead.</paragraph>
+        </section>
+      </document>
+      """
+
+      assert {:ok, %{ast: ast}} = Validator.validate(xml)
+      assert ast["title"] == "Architecture — Café Notes 🚀"
+    end
   end
 end

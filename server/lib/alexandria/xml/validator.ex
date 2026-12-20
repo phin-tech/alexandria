@@ -351,36 +351,41 @@ defmodule Alexandria.XML.Validator do
         other -> other
       end
 
-    case :unicode.characters_to_list(xml, :utf8) do
-      charlist when is_list(charlist) ->
-        try do
-          opts = [
-            {:space, :preserve},
-            {:quiet, true},
-            {:fetch_fun, fn _uri, _state -> {:error, :external_entities_disabled} end}
-          ]
+    if String.valid?(xml) do
+      try do
+        # :xmerl_scan expects a list of raw UTF-8 bytes when parsing UTF-8 XML
+        # (passing Unicode codepoints causes {:bad_character, 8212} on chars like —).
+        byte_list = :binary.bin_to_list(xml)
 
-          {doc_record, rest} = :xmerl_scan.string(charlist, opts)
-          rest_str = rest |> to_string() |> String.trim()
+        opts = [
+          {:space, :preserve},
+          {:quiet, true},
+          {:fetch_fun, fn _uri, _state -> {:error, :external_entities_disabled} end}
+        ]
 
-          if rest_str != "" do
-            {:error, [err("malformed_xml", "Unexpected trailing content after root element", "/")]}
-          else
-            {:ok, convert_node(doc_record)}
-          end
-        catch
-          :exit, {:fatal, {reason, _file, line, _col}} ->
-            {:error, [err("malformed_xml", format_xmerl_reason(reason), "/", line)]}
+        {doc_record, rest} = :xmerl_scan.string(byte_list, opts)
+        rest_str = rest |> to_string() |> String.trim()
 
-          :exit, reason ->
-            {:error, [err("malformed_xml", format_xmerl_reason(reason), "/")]}
-
-          kind, reason ->
-            {:error, [err("malformed_xml", "#{kind}: #{inspect(reason)}", "/")]}
+        if rest_str != "" do
+          {:error, [err("malformed_xml", "Unexpected trailing content after root element", "/")]}
+        else
+          {:ok, convert_node(doc_record)}
         end
+      catch
+        :exit, {:fatal, {reason, _file, {:line, line}, _col}} ->
+          {:error, [err("malformed_xml", format_xmerl_reason(reason), "/", line)]}
 
-      _ ->
-        {:error, [err("invalid_encoding", "XML could not be decoded as UTF-8", "/")]}
+        :exit, {:fatal, {reason, _file, line, _col}} ->
+          {:error, [err("malformed_xml", format_xmerl_reason(reason), "/", line)]}
+
+        :exit, reason ->
+          {:error, [err("malformed_xml", format_xmerl_reason(reason), "/")]}
+
+        kind, reason ->
+          {:error, [err("malformed_xml", "#{kind}: #{inspect(reason)}", "/")]}
+      end
+    else
+      {:error, [err("invalid_encoding", "XML could not be decoded as UTF-8", "/")]}
     end
   end
 

@@ -19,6 +19,10 @@ defmodule Alexandria.Documents.Annotation do
     field :version_number, :integer
     field :node_id, :string
     field :anchor_quote, :string
+    field :rel_start, :string
+    field :rel_end, :string
+    field :prefix, :string
+    field :suffix, :string
     field :kind, :string
     field :status, :string, default: "open"
     field :term, :string
@@ -47,6 +51,10 @@ defmodule Alexandria.Documents.Annotation do
       :version_number,
       :node_id,
       :anchor_quote,
+      :rel_start,
+      :rel_end,
+      :prefix,
+      :suffix,
       :kind,
       :term,
       :title,
@@ -62,6 +70,10 @@ defmodule Alexandria.Documents.Annotation do
     |> validate_length(:term, max: 200)
     |> validate_length(:title, max: 300)
     |> validate_length(:anchor_quote, max: 2_000)
+    |> validate_length(:rel_start, max: 2_000)
+    |> validate_length(:rel_end, max: 2_000)
+    |> validate_length(:prefix, max: 500)
+    |> validate_length(:suffix, max: 500)
     |> validate_length(:body, max: 20_000)
     |> validate_number(:version_number, greater_than: 0)
     |> validate_definition_term()

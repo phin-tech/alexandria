@@ -1,70 +1,80 @@
 defmodule AlexandriaWeb.DocumentEditLive do
   @moduledoc """
-  V3 Notion / Google Docs-style Live Document Editor (`/documents/:id/edit`).
+  Collaborative Notion/Google Docs-style editor (`/documents/:id/edit`).
 
-  Looks identical to Reader Mode — click any title, heading, paragraph,
-  comparison, definition, callout, quote, or code block to type directly.
-  Changes auto-save silently to the supervised `Grove.Tree` CRDT room on blur
-  and pause, sync across tabs via `Phoenix.PubSub`, and track live collaborators
-  with `Phoenix.Presence`.
+  Mounts the TipTap v3 + Svelte 5 + Yjs editor bundle (`window.AlexandriaEditor`)
+  synced over `/collab` (`AlexandriaWeb.CollabChannel` + `y_ex`).
+
+  - Authors and editors can edit content live, drag-reorder blocks, use `/`
+    commands, edit Mermaid diagrams with live preview, and publish XSD-validated
+    snapshots via `POST /api/v1/documents/:id/draft/publish_xml`.
+  - Commenters can open the editor in read-only Y.Doc mode with full
+    `Y.RelativePosition`-anchored inline comments and replies.
   """
 
-  use Phoenix.LiveView, layout: {AlexandriaWeb.Layouts, :reader}
+  use Phoenix.LiveView, layout: {AlexandriaWeb.Layouts, :editor}
 
   use Phoenix.VerifiedRoutes,
     endpoint: AlexandriaWeb.Endpoint,
     router: AlexandriaWeb.Router,
     statics: AlexandriaWeb.static_paths()
 
-  alias Alexandria.{Collaboration, Documents}
-  alias AlexandriaWeb.Presence
+  alias Alexandria.{Annotations, Collaboration, Documents}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
     user = socket.assigns[:current_user]
 
-    case Documents.authorize_role(user, id, :edit) do
+    case Documents.authorize_role(user, id, :comment) do
       {:ok, doc, role} ->
+        version = Documents.get_version(doc, "latest")
+        ast = load_ast(doc, version)
+        pub_id = Documents.public_id(doc)
+        annotations = serialized_annotations(doc)
         topic = Collaboration.topic(doc)
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)
-
-          Presence.track(self(), topic, "user:#{user.id}:#{socket.id}", %{
-            name: user.name || user.email,
-            kind: "human",
-            role: Documents.role_name(role),
-            focused_node: nil
-          })
         end
 
-        {:ok, draft} = Collaboration.get_draft(user, doc)
+        config = %{
+          docId: doc.id,
+          pubId: pub_id,
+          role: Documents.role_name(role),
+          user: %{
+            id: user.id,
+            name: user.name || user.email
+          },
+          socketUrl: "/collab",
+          version: if(version, do: version.version, else: doc.latest_version),
+          initialAst: ast,
+          annotations: annotations,
+          backUrl: ~p"/documents/#{pub_id}",
+          manageUrl: ~p"/documents/#{pub_id}/manage"
+        }
 
         {:ok,
          socket
-         |> assign(:page_title, "#{draft.root["title"] || doc.title}")
+         |> assign(:load_editor, true)
+         |> assign(:page_title, "Edit · #{doc.title}")
          |> assign(:doc, doc)
-         |> assign(:pub_id, Documents.public_id(doc))
+         |> assign(:pub_id, pub_id)
          |> assign(:topic, topic)
+         |> assign(:version, version)
          |> assign(:role, role)
          |> assign(:role_name, Documents.role_name(role))
-         |> assign(:draft, draft)
-         |> assign(:presence, Collaboration.list_presence(doc))
-         |> assign(:save_state, :saved)
-         |> assign(:editing_diagram, nil)
-         |> assign(:insert_menu_open, false)
-         |> assign(:insert_parent, default_section_id(draft.outline))}
+         |> assign(:editor_config_json, Jason.encode!(config))}
 
       {:error, :unauthorized} ->
         {:ok,
          socket
-         |> put_flash(:error, "Sign in with author or editor role to edit.")
+         |> put_flash(:error, "Sign in to open the collaborative editor.")
          |> redirect(to: ~p"/login")}
 
       {:error, :forbidden} ->
         {:ok,
          socket
-         |> put_flash(:error, "Only authors and editors can edit this document.")
+         |> put_flash(:error, "You need commenter role or higher to open the editor.")
          |> redirect(to: ~p"/documents/#{id}")}
 
       {:error, :not_found} ->
@@ -75,544 +85,249 @@ defmodule AlexandriaWeb.DocumentEditLive do
     end
   end
 
+  # ---------------------------------------------------------------------------
+  # Live PubSub Sync for Annotations
+  # ---------------------------------------------------------------------------
+
   @impl true
-  def handle_info({:draft_updated, _doc_id, snapshot}, socket) do
-    draft = Map.put(snapshot, :presence, Collaboration.list_presence(socket.assigns.doc))
-    {:noreply, socket |> assign(:draft, draft) |> assign(:save_state, :saved)}
+  def handle_info({:annotations_updated, doc_id}, socket) do
+    if doc_id == socket.assigns.doc.id do
+      {:noreply,
+       push_event(socket, "annotations_updated", %{
+         annotations: serialized_annotations(socket.assigns.doc)
+       })}
+    else
+      {:noreply, socket}
+    end
   end
 
   @impl true
-  def handle_info({:draft_published, _doc_id, new_ver}, socket) do
+  def handle_info({:draft_published, _doc_id, _new_ver}, socket) do
     doc = Documents.get_document(socket.assigns.doc.id)
-
-    {:noreply,
-     socket
-     |> assign(:doc, doc)
-     |> put_flash(:info, "Published version #{new_ver}.")}
+    {:noreply, assign(socket, :doc, doc)}
   end
 
   @impl true
-  def handle_info(%Phoenix.Socket.Broadcast{event: "presence_diff"}, socket) do
-    {:noreply, assign(socket, :presence, Collaboration.list_presence(socket.assigns.doc))}
-  end
+  def handle_info(_msg, socket), do: {:noreply, socket}
 
-  # Inline auto-save from DocEditable hook (zero Submit buttons needed!)
-  @impl true
-  def handle_event("inline_edit", %{"node_id" => "__document__", "field" => field, "value" => value}, socket)
-      when field in ["title", "subtitle", "summary_text"] do
-    apply_op(socket, %{
-      "op" => "update_props",
-      "node_id" => "__document__",
-      "props" => %{field => value}
-    })
-  end
+  # ---------------------------------------------------------------------------
+  # Annotation Callbacks from TipTapEditor Hook
+  # ---------------------------------------------------------------------------
 
   @impl true
-  def handle_event("inline_edit", %{"node_id" => node_id, "field" => field, "value" => value}, socket)
-      when field in ["heading", "text", "content", "plain", "technical", "label", "term", "meaning", "title", "body", "attribution", "filename", "language", "caption", "alt", "diagram_content"] do
-    op =
-      if field in ["plain", "technical", "label", "term", "title", "attribution", "filename", "language", "caption", "alt"] do
-        %{"op" => "update_props", "node_id" => node_id, "props" => %{field => value}}
-      else
-        %{"op" => "update_text", "node_id" => node_id, "text" => value}
-      end
+  def handle_event("editor_create_annotation", params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    ver_num = if(socket.assigns.version, do: socket.assigns.version.version, else: doc.latest_version)
 
-    apply_op(socket, op)
-  end
-
-  @impl true
-  def handle_event("change_status", %{"status" => status}, socket) do
-    apply_op(socket, %{
-      "op" => "update_props",
-      "node_id" => "__document__",
-      "props" => %{"status" => status}
-    })
-  end
-
-  @impl true
-  def handle_event("node_focus", %{"node_id" => node_id}, socket) do
-    if connected?(socket) do
-      Presence.update(self(), socket.assigns.topic, "user:#{socket.assigns.current_user.id}:#{socket.id}", fn meta ->
-        Map.put(meta, :focused_node, node_id)
-      end)
-    end
-
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_event("toggle_diagram_edit", %{"node-id" => node_id}, socket) do
-    next = if socket.assigns.editing_diagram == node_id, do: nil, else: node_id
-    {:noreply, assign(socket, :editing_diagram, next)}
-  end
-
-  @impl true
-  def handle_event("save_diagram", %{"node_id" => node_id, "text" => text}, socket) do
-    case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, %{
-           "op" => "update_text",
-           "node_id" => node_id,
-           "text" => text
-         }) do
-      {:ok, draft} ->
-        {:noreply, socket |> assign(:draft, draft) |> assign(:editing_diagram, nil) |> assign(:save_state, :saved)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not update diagram: #{inspect(reason)}")}
-    end
-  end
-
-  @impl true
-  def handle_event("move_node", %{"node-id" => node_id, "direction" => dir}, socket) do
-    apply_op(socket, %{"op" => "move_node", "node_id" => node_id, "direction" => dir})
-  end
-
-  @impl true
-  def handle_event("delete_node", %{"node-id" => node_id}, socket) do
-    apply_op(socket, %{"op" => "delete_node", "node_id" => node_id})
-  end
-
-  @impl true
-  def handle_event("toggle_insert_menu", _params, socket) do
-    {:noreply, assign(socket, :insert_menu_open, not socket.assigns.insert_menu_open)}
-  end
-
-  @impl true
-  def handle_event("quick_insert", %{"type" => type} = params, socket) do
-    parent_id = params["parent-id"] || default_section_id(socket.assigns.draft.outline)
-
-    {text, props} =
-      case type do
-        "section" -> {"New section", %{}}
-        "paragraph" -> {"Start typing…", %{}}
-        "code" -> {"# code here", %{"language" => "yaml", "filename" => ""}}
-        "callout" -> {"Write an important note here.", %{"kind" => "note", "title" => "Note"}}
-        "definition" -> {"Plain-English explanation of this term.", %{"term" => "New term"}}
-        "quote" -> {"Quoted text.", %{"attribution" => ""}}
-        "comparison" -> {"", %{"label" => "Comparison", "plain" => "Plain-English view.", "technical" => "Technical details."}}
-        "figure" -> {"flowchart LR\n  A[Start] --> B[End]", %{"diagram_format" => "mermaid", "alt" => "Diagram"}}
-        _ -> {"Start typing…", %{}}
-      end
-
-    op = %{
-      "op" => "insert_block",
-      "block_type" => type,
-      "parent_id" => if(type == "section", do: "__document__", else: parent_id),
-      "text" => text,
-      "props" => props
+    attrs = %{
+      "node_id" => params["node_id"],
+      "kind" => params["kind"] || "comment",
+      "body" => params["body"],
+      "title" => params["title"],
+      "term" => params["term"],
+      "anchor_quote" => params["anchor_quote"],
+      "prefix" => params["prefix"],
+      "suffix" => params["suffix"],
+      "rel_start" => params["rel_start"],
+      "rel_end" => params["rel_end"],
+      "version" => ver_num
     }
 
-    case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, op) do
-      {:ok, draft} ->
-        {:noreply,
-         socket
-         |> assign(:draft, draft)
-         |> assign(:insert_menu_open, false)
-         |> assign(:save_state, :saved)}
+    case Annotations.create(user, doc, attrs) do
+      {:ok, ann} ->
+        ann = Alexandria.Repo.preload(ann, [:author, :reviewer])
+        broadcast_annotations(socket.assigns.topic, doc.id)
+        {:reply, %{ok: true, annotation: serialize_annotation(ann)}, socket}
 
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not add block: #{inspect(reason)}")}
+      {:error, :forbidden} ->
+        {:reply, %{ok: false, error: "Not authorized to comment."}, socket}
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        {:reply, %{ok: false, error: format_changeset_error(cs)}, socket}
     end
   end
 
   @impl true
-  def handle_event("undo", _params, socket) do
-    apply_op(socket, %{"op" => "undo"})
+  def handle_event("editor_reply_annotation", %{"parent_id" => parent_id, "node_id" => node_id, "body" => body}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    ver_num = if(socket.assigns.version, do: socket.assigns.version.version, else: doc.latest_version)
+
+    attrs = %{
+      "parent_id" => parent_id,
+      "node_id" => node_id,
+      "kind" => "comment",
+      "body" => body,
+      "version" => ver_num
+    }
+
+    case Annotations.create(user, doc, attrs) do
+      {:ok, reply} ->
+        reply = Alexandria.Repo.preload(reply, [:author, :reviewer])
+        broadcast_annotations(socket.assigns.topic, doc.id)
+        {:reply, %{ok: true, annotation: serialize_annotation(reply)}, socket}
+
+      {:error, :forbidden} ->
+        {:reply, %{ok: false, error: "Not authorized to reply."}, socket}
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        {:reply, %{ok: false, error: format_changeset_error(cs)}, socket}
+    end
   end
 
   @impl true
-  def handle_event("redo", _params, socket) do
-    apply_op(socket, %{"op" => "redo"})
+  def handle_event("editor_review_annotation", params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Annotations.get(doc, params["id"]) do
+      nil ->
+        {:reply, %{ok: false, error: "Annotation not found."}, socket}
+
+      ann ->
+        attrs = %{
+          "status" => params["status"],
+          "resolution_term" => params["resolution_term"],
+          "resolution_title" => params["resolution_title"],
+          "resolution_body" => params["resolution_body"],
+          "reviewer_note" => params["reviewer_note"]
+        }
+
+        case Annotations.review(user, doc, ann, attrs) do
+          {:ok, updated} ->
+            updated = Alexandria.Repo.preload(updated, [:author, :reviewer])
+            broadcast_annotations(socket.assigns.topic, doc.id)
+            {:reply, %{ok: true, annotation: serialize_annotation(updated)}, socket}
+
+          {:error, :forbidden} ->
+            {:reply, %{ok: false, error: "Only authors and editors can review annotations."}, socket}
+
+          {:error, %Ecto.Changeset{} = cs} ->
+            {:reply, %{ok: false, error: format_changeset_error(cs)}, socket}
+        end
+    end
   end
 
   @impl true
-  def handle_event("publish_draft", _params, socket) do
-    case Collaboration.publish_draft(socket.assigns.current_user, socket.assigns.doc) do
-      {:ok, %{document: updated_doc, version: new_ver}} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Published version #{new_ver.version}.")
-         |> redirect(to: ~p"/documents/#{Documents.public_id(updated_doc)}/v/#{new_ver.version}")}
+  def handle_event("editor_delete_annotation", %{"id" => id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
 
-      {:error, {:validation_failed, errors}} ->
-        msg = Enum.map_join(errors, "; ", & &1.message)
-        {:noreply, put_flash(socket, :error, "Fix before publishing: #{msg}")}
+    case Annotations.get(doc, id) do
+      nil ->
+        {:reply, %{ok: false, error: "Annotation not found."}, socket}
 
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Publish failed: #{inspect(reason)}")}
+      ann ->
+        case Annotations.delete(user, doc, ann) do
+          {:ok, _} ->
+            broadcast_annotations(socket.assigns.topic, doc.id)
+            {:reply, %{ok: true}, socket}
+
+          {:error, :forbidden} ->
+            {:reply, %{ok: false, error: "Not authorized to delete."}, socket}
+        end
     end
   end
 
-  defp apply_op(socket, op) do
-    case Collaboration.apply_op(socket.assigns.current_user, socket.assigns.doc, op) do
-      {:ok, draft} ->
-        {:noreply, socket |> assign(:draft, draft) |> assign(:save_state, :saved)}
-
-      {:error, reason} ->
-        {:noreply, put_flash(socket, :error, "Could not save: #{inspect(reason)}")}
-    end
-  end
-
-  defp default_section_id(outline) do
-    outline
-    |> Enum.filter(&(&1.type == "section"))
-    |> List.last()
-    |> case do
-      %{id: id} -> id
-      _ -> "__document__"
-    end
-  end
+  # ---------------------------------------------------------------------------
+  # Rendering
+  # ---------------------------------------------------------------------------
 
   @impl true
   def render(assigns) do
     ~H"""
-    <nav class="r-topbar" aria-label="Document editor bar">
-      <div class="r-topbar-inner">
-        <div class="r-topbar-left">
-          <a href={~p"/documents/#{@pub_id}"} class="r-back-link">← Done</a>
-          <span class="r-topbar-sep"></span>
-          <span class="nd-save-state">
-            <%= if @draft.valid, do: "Saved", else: "#{length(@draft.validation_errors)} issue(s)" %>
-          </span>
-          <span :for={p <- @presence} class="ed-presence-chip" title="Editing now">
-            <span class="ed-presence-dot"></span>
-            <%= p["name"] %>
-          </span>
-        </div>
-        <div class="r-topbar-right">
-          <button type="button" phx-click="undo" disabled={not @draft.can_undo} class="nd-icon-btn" title="Undo">↩</button>
-          <button type="button" phx-click="redo" disabled={not @draft.can_redo} class="nd-icon-btn" title="Redo">↪</button>
-          <button type="button" phx-click="publish_draft" disabled={not @draft.valid} class="btn btn-primary btn-sm">
-            Publish v<%= @doc.latest_version + 1 %>
-          </button>
-        </div>
-      </div>
-    </nav>
-
-    <div class="r-canvas">
-      <article class="r-document nd-document" id={"nd-doc-#{@doc.id}"}>
-        <header class="r-header">
-          <div class="r-eyebrow">
-            <form phx-change="change_status" style="display:inline;">
-              <select name="status" class="nd-status-select" aria-label="Document status">
-                <option value="draft" selected={@draft.root["status"] == "draft"}>draft</option>
-                <option value="review" selected={@draft.root["status"] == "review"}>review</option>
-                <option value="published" selected={@draft.root["status"] == "published"}>published</option>
-                <option value="archived" selected={@draft.root["status"] == "archived"}>archived</option>
-              </select>
-            </form>
-            <span class="r-id-chip"><%= @pub_id %></span>
-          </div>
-
-          <h1
-            id="nd-root-title"
-            class="r-title nd-editable"
-            contenteditable="plaintext-only"
-            phx-hook="DocEditable"
-            data-node-id="__document__"
-            data-field="title"
-            data-placeholder="Untitled document"
-          ><%= @draft.root["title"] %></h1>
-
-          <p
-            id="nd-root-subtitle"
-            class="r-subtitle nd-editable"
-            contenteditable="plaintext-only"
-            phx-hook="DocEditable"
-            data-node-id="__document__"
-            data-field="subtitle"
-            data-placeholder="Add a subtitle…"
-          ><%= @draft.root["subtitle"] %></p>
-
-          <div
-            :if={(@draft.root["summary_text"] || "") != ""}
-            id="nd-root-summary"
-            class="r-summary nd-editable"
-            contenteditable="plaintext-only"
-            phx-hook="DocEditable"
-            data-node-id="__document__"
-            data-field="summary_text"
-            data-placeholder="Add a summary…"
-          ><%= @draft.root["summary_text"] %></div>
-        </header>
-
-        <div :if={not @draft.valid} class="ed-errors" style="margin-bottom: 1.5rem;" role="alert">
-          <strong>Fix before publishing:</strong>
-          <ul>
-            <li :for={err <- @draft.validation_errors}><%= err.message %></li>
-          </ul>
-        </div>
-
-        <main class="r-body nd-body">
-          <%= for node <- @draft.outline do %>
-            <div class={"nd-row #{if node.type == "section", do: "nd-row-section"}"}>
-              <div class="nd-gutter" aria-label="Block controls">
-                <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="up" title="Move up">↑</button>
-                <button type="button" phx-click="move_node" phx-value-node-id={node.id} phx-value-direction="down" title="Move down">↓</button>
-                <button type="button" phx-click="delete_node" phx-value-node-id={node.id} class="nd-gutter-del" title="Delete (undoable)">×</button>
-              </div>
-
-              <div class="nd-content">
-                <%= case node.type do %>
-                  <% "section" -> %>
-                    <h2
-                      id={"nd-#{node.id}-heading"}
-                      class="r-heading nd-heading nd-editable"
-                      contenteditable="plaintext-only"
-                      phx-hook="DocEditable"
-                      data-node-id={node.id}
-                      data-field="heading"
-                      data-placeholder="Section heading…"
-                    ><%= node.attrs["heading"] %></h2>
-
-                  <% "paragraph" -> %>
-                    <p
-                      id={"nd-#{node.id}-text"}
-                      class="r-paragraph nd-editable"
-                      contenteditable="plaintext-only"
-                      phx-hook="DocEditable"
-                      data-node-id={node.id}
-                      data-field="text"
-                      data-placeholder="Type something…"
-                    ><%= node.attrs["text"] %></p>
-
-                  <% "comparison" -> %>
-                    <div class="r-comparison">
-                      <div
-                        id={"nd-#{node.id}-label"}
-                        class="r-comparison-label nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="label"
-                        data-placeholder="Comparison label"
-                      ><%= node.attrs["label"] %></div>
-                      <div class="r-comparison-grid">
-                        <div class="r-comparison-card r-comparison-plain">
-                          <div class="r-comparison-head">Plain English</div>
-                          <p
-                            id={"nd-#{node.id}-plain"}
-                            class="nd-editable"
-                            contenteditable="plaintext-only"
-                            phx-hook="DocEditable"
-                            data-node-id={node.id}
-                            data-field="plain"
-                            data-placeholder="Explain plainly…"
-                          ><%= node.attrs["plain"] %></p>
-                        </div>
-                        <div class="r-comparison-card r-comparison-tech">
-                          <div class="r-comparison-head">Technical</div>
-                          <p
-                            id={"nd-#{node.id}-technical"}
-                            class="nd-editable"
-                            contenteditable="plaintext-only"
-                            phx-hook="DocEditable"
-                            data-node-id={node.id}
-                            data-field="technical"
-                            data-placeholder="Technical details…"
-                          ><%= node.attrs["technical"] %></p>
-                        </div>
-                      </div>
-                    </div>
-
-                  <% "definition" -> %>
-                    <dl class="r-definition">
-                      <dt
-                        id={"nd-#{node.id}-term"}
-                        class="r-definition-term nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="term"
-                        data-placeholder="Term"
-                      ><%= node.attrs["term"] %></dt>
-                      <dd
-                        id={"nd-#{node.id}-meaning"}
-                        class="r-definition-meaning nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="meaning"
-                        data-placeholder="Meaning…"
-                      ><%= node.attrs["meaning"] %></dd>
-                    </dl>
-
-                  <% "callout" -> %>
-                    <aside class={"r-callout r-callout-#{node.attrs["kind"] || "note"}"}>
-                      <div class="r-callout-head">
-                        <span class="r-callout-kind"><%= node.attrs["kind"] || "note" %></span>
-                        <span
-                          id={"nd-#{node.id}-title"}
-                          class="r-callout-title nd-editable"
-                          contenteditable="plaintext-only"
-                          phx-hook="DocEditable"
-                          data-node-id={node.id}
-                          data-field="title"
-                          data-placeholder="Title…"
-                        ><%= node.attrs["title"] %></span>
-                      </div>
-                      <p
-                        id={"nd-#{node.id}-body"}
-                        class="nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="body"
-                        data-placeholder="Note text…"
-                      ><%= node.attrs["body"] %></p>
-                    </aside>
-
-                  <% "quote" -> %>
-                    <figure class="r-quote">
-                      <blockquote>
-                        <p
-                          id={"nd-#{node.id}-body"}
-                          class="nd-editable"
-                          contenteditable="plaintext-only"
-                          phx-hook="DocEditable"
-                          data-node-id={node.id}
-                          data-field="body"
-                          data-placeholder="Quote…"
-                        ><%= node.attrs["body"] %></p>
-                      </blockquote>
-                      <figcaption
-                        id={"nd-#{node.id}-attr"}
-                        class="r-quote-attr nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="attribution"
-                        data-placeholder="— Attribution"
-                      ><%= node.attrs["attribution"] %></figcaption>
-                    </figure>
-
-                  <% "code" -> %>
-                    <figure class="r-code-block">
-                      <div class="r-code-header">
-                        <span
-                          id={"nd-#{node.id}-filename"}
-                          class="r-code-filename nd-editable"
-                          contenteditable="plaintext-only"
-                          phx-hook="DocEditable"
-                          data-node-id={node.id}
-                          data-field="filename"
-                          data-placeholder="filename"
-                        ><%= node.attrs["filename"] %></span>
-                        <span
-                          id={"nd-#{node.id}-lang"}
-                          class="r-code-lang nd-editable"
-                          contenteditable="plaintext-only"
-                          phx-hook="DocEditable"
-                          data-node-id={node.id}
-                          data-field="language"
-                          data-placeholder="lang"
-                        ><%= node.attrs["language"] %></span>
-                      </div>
-                      <pre><code
-                        id={"nd-#{node.id}-content"}
-                        class="nd-editable nd-code-edit"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="content"
-                        spellcheck="false"
-                      ><%= node.attrs["content"] %></code></pre>
-                    </figure>
-
-                  <% "figure" -> %>
-                    <figure class="r-figure">
-                      <%= if node.attrs["diagram_format"] == "mermaid" do %>
-                        <div class="r-mermaid-wrap">
-                          <img
-                            src={"/api/v1/documents/#{@pub_id}/versions/#{@doc.latest_version}/diagrams/#{node.id}"}
-                            alt={node.attrs["alt"] || "Diagram"}
-                            class="r-mermaid-img"
-                          />
-                          <button
-                            type="button"
-                            phx-click="toggle_diagram_edit"
-                            phx-value-node-id={node.id}
-                            class="r-diagram-comment-btn"
-                            style="opacity: 1;"
-                          >
-                            <%= if @editing_diagram == node.id, do: "Close", else: "Edit diagram" %>
-                          </button>
-                        </div>
-                        <form :if={@editing_diagram == node.id} phx-submit="save_diagram" style="margin-top: 0.5rem;">
-                          <input type="hidden" name="node_id" value={node.id} />
-                          <textarea name="text" rows="5" class="r-input ed-textarea"><%= node.attrs["diagram_content"] %></textarea>
-                          <div class="ed-row" style="margin-top: 0.4rem;">
-                            <button type="submit" class="btn btn-primary btn-sm">Update diagram</button>
-                          </div>
-                        </form>
-                      <% else %>
-                        <pre class="r-diagram-pre"><%= node.attrs["diagram_content"] %></pre>
-                      <% end %>
-                      <figcaption
-                        id={"nd-#{node.id}-caption"}
-                        class="r-figure-caption nd-editable"
-                        contenteditable="plaintext-only"
-                        phx-hook="DocEditable"
-                        data-node-id={node.id}
-                        data-field="caption"
-                        data-placeholder="Add caption…"
-                      ><%= node.attrs["caption"] %></figcaption>
-                    </figure>
-
-                  <% "table" -> %>
-                    <div class="r-table-wrap">
-                      <div class="r-table-scroll">
-                        <table class="r-table">
-                          <caption :if={node.attrs["caption"]}><%= node.attrs["caption"] %></caption>
-                          <thead>
-                            <tr>
-                              <th :for={col <- node.attrs["columns"] || []}><%= col["label"] %></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr :for={row <- node.attrs["rows"] || []}>
-                              <td :for={cell <- row}><%= cell %></td>
-                            </tr>
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                  <% "list" -> %>
-                    <ul class="r-list">
-                      <li :for={item <- node.attrs["items"] || []}><%= item %></li>
-                    </ul>
-
-                  <% "chart" -> %>
-                    <figure class="r-chart">
-                      <div :if={node.attrs["title"]} class="r-chart-title"><%= node.attrs["title"] %></div>
-                      <figcaption class="r-figure-caption">Chart (edit via source XML or CLI)</figcaption>
-                    </figure>
-
-                  <% _ -> %>
-                    <p class="r-paragraph"><%= inspect(node.attrs) %></p>
-                <% end %>
-              </div>
-            </div>
-          <% end %>
-
-          <div class="nd-add-bar">
-            <button type="button" phx-click="toggle_insert_menu" class="nd-add-trigger">
-              + Add block
-            </button>
-            <div :if={@insert_menu_open} class="nd-insert-menu">
-              <button type="button" phx-click="quick_insert" phx-value-type="paragraph">Text</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="section">Heading / Section</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="callout">Callout</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="definition">Definition</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="comparison">Comparison</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="code">Code</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="figure">Mermaid diagram</button>
-              <button type="button" phx-click="quick_insert" phx-value-type="quote">Quote</button>
-            </div>
-          </div>
-        </main>
-      </article>
+    <div id="tiptap-editor-config" data-config={@editor_config_json} hidden></div>
+    <div
+      id={"tiptap-editor-#{@doc.id}"}
+      phx-hook="TipTapEditor"
+      phx-update="ignore"
+      data-config-id="tiptap-editor-config"
+    >
+      <div class="ax-editor-loading">Loading collaborative editor…</div>
     </div>
     """
+  end
+
+  # ---------------------------------------------------------------------------
+  # Helpers
+  # ---------------------------------------------------------------------------
+
+  defp load_ast(doc, nil) do
+    %{
+      "version" => "1.0",
+      "id" => Documents.public_id(doc),
+      "lang" => "en",
+      "title" => doc.title || "Untitled Document",
+      "subtitle" => doc.subtitle,
+      "meta" => %{"status" => doc.status || "draft", "tags" => doc.tags || []},
+      "sections" => [],
+      "references" => []
+    }
+  end
+
+  defp load_ast(doc, version) do
+    with {:ok, raw} <- Documents.read_artifact(version.ast_key),
+         {:ok, ast} <- Jason.decode(raw) do
+      ast
+    else
+      _ -> load_ast(doc, nil)
+    end
+  end
+
+  defp serialized_annotations(doc) do
+    doc
+    |> Annotations.list(%{})
+    |> Enum.reject(&(&1.status == "rejected"))
+    |> Enum.map(&serialize_annotation/1)
+  end
+
+  defp serialize_annotation(a) do
+    author_label =
+      case a.author do
+        %{name: name} when is_binary(name) and name != "" -> name
+        %{email: email} when is_binary(email) -> email
+        _ -> nil
+      end
+
+    origin_label =
+      case a.origin do
+        %{"agent" => agent} when is_binary(agent) and agent != "" -> agent
+        %{"client" => client} when is_binary(client) and client != "" -> client
+        _ -> nil
+      end
+
+    %{
+      id: a.id,
+      node_id: a.node_id,
+      kind: a.kind,
+      status: a.status,
+      anchor_quote: a.anchor_quote,
+      prefix: a.prefix,
+      suffix: a.suffix,
+      rel_start: a.rel_start,
+      rel_end: a.rel_end,
+      term: a.term,
+      title: a.title,
+      body: a.body,
+      author_label: author_label,
+      origin_label: origin_label,
+      parent_id: a.parent_id,
+      created_at: if(a.inserted_at, do: DateTime.to_iso8601(a.inserted_at), else: nil)
+    }
+  end
+
+  defp broadcast_annotations(topic, doc_id) do
+    Phoenix.PubSub.broadcast(Alexandria.PubSub, topic, {:annotations_updated, doc_id})
+  end
+
+  defp format_changeset_error(changeset) do
+    changeset
+    |> Ecto.Changeset.traverse_errors(fn {msg, opts} ->
+      Regex.replace(~r"%{(\w+)}", msg, fn _, key ->
+        opts |> Keyword.get(String.to_existing_atom(key), key) |> to_string()
+      end)
+    end)
+    |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
   end
 end

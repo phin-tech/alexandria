@@ -63,6 +63,18 @@ defmodule AlexandriaWeb.Plugs.Auth do
     end
   end
 
+  @doc """
+  Applies `Plug.CSRFProtection` only when the request authenticated via browser
+  cookie session; bearer API token requests are exempt.
+  """
+  def protect_session_from_forgery(conn, _opts) do
+    if conn.assigns[:auth_method] == :bearer do
+      conn
+    else
+      Plug.CSRFProtection.call(conn, Plug.CSRFProtection.init([]))
+    end
+  end
+
   defp fetch_session_user(conn) do
     case get_session(conn, :session_token) do
       token when is_binary(token) ->

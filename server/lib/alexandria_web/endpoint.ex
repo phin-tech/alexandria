@@ -13,6 +13,10 @@ defmodule AlexandriaWeb.Endpoint do
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]
 
+  socket "/collab", AlexandriaWeb.CollabSocket,
+    websocket: [connect_info: [session: @session_options]],
+    longpoll: false
+
   plug Plug.Static,
     at: "/",
     from: :alexandria,
@@ -30,6 +34,11 @@ defmodule AlexandriaWeb.Endpoint do
     from: {:phoenix_live_view, "priv/static"},
     gzip: false,
     only: ~w(phoenix_live_view.min.js)
+
+  plug Plug.Static,
+    at: "/editor",
+    from: {:alexandria, "priv/static/editor"},
+    gzip: false
 
   if code_reloading? do
     socket "/phoenix/live_reload/socket", Phoenix.LiveReloader.Socket

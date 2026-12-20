@@ -22,6 +22,11 @@ defmodule AlexandriaWeb.Router do
     plug :require_auth
   end
 
+  pipeline :api_auth_csrf do
+    plug :require_auth
+    plug :protect_session_from_forgery
+  end
+
   pipeline :api_bearer_auth do
     plug :require_bearer_auth
   end
@@ -61,6 +66,13 @@ defmodule AlexandriaWeb.Router do
     pipe_through [:api, :api_auth]
 
     get "/documents/:id/collaborators", CollaboratorController, :index
+  end
+
+  # Authenticated API v1 endpoint supporting either bearer token OR browser session + CSRF
+  scope "/api/v1", AlexandriaWeb.API do
+    pipe_through [:api, :api_auth_csrf]
+
+    post "/documents/:id/draft/publish_xml", DraftController, :publish_xml
   end
 
   # Authenticated API v1 mutations & token management

@@ -30,6 +30,8 @@ defmodule Alexandria.MCPServer do
   component Tools.GetDraft, name: "alexandria_get_draft"
   component Tools.ApplyDraftOp, name: "alexandria_apply_draft_op"
   component Tools.PublishDraft, name: "alexandria_publish_draft"
+  component Tools.ApplyEdit, name: "alexandria_apply_edit"
+  component Tools.ProposeSuggestion, name: "alexandria_propose_suggestion"
 
   @impl true
   def init(_client_info, frame) do

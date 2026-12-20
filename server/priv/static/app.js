@@ -139,6 +139,99 @@
       },
     },
 
+    TipTapEditor: {
+      mounted() {
+        const cfgEl = document.getElementById(this.el.dataset.configId || "");
+        if (!cfgEl || !cfgEl.dataset.config) {
+          console.error("TipTapEditor: missing config element");
+          return;
+        }
+        if (!window.AlexandriaEditor || typeof window.AlexandriaEditor.mount !== "function") {
+          console.error("TipTapEditor: AlexandriaEditor bundle not loaded");
+          return;
+        }
+
+        let cfg;
+        try {
+          cfg = JSON.parse(cfgEl.dataset.config);
+        } catch (err) {
+          console.error("TipTapEditor: invalid config JSON", err);
+          return;
+        }
+
+        const pushAsync = (event, payload) =>
+          new Promise((resolve, reject) => {
+            this.pushEvent(event, payload, (reply) => {
+              if (reply && reply.ok) {
+                resolve(reply.annotation ?? reply);
+              } else {
+                reject(new Error((reply && reply.error) || "Request failed"));
+              }
+            });
+          });
+
+        const handle = window.AlexandriaEditor.mount(this.el, {
+          ...cfg,
+          onPublish: async (xml) => {
+            const res = await fetch(
+              `/api/v1/documents/${encodeURIComponent(cfg.pubId)}/draft/publish_xml`,
+              {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "content-type": "application/json",
+                  "x-csrf-token": csrfToken || "",
+                },
+                body: JSON.stringify({
+                  xml,
+                  provenance: { source: "tiptap-yjs-editor" },
+                }),
+              },
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              const details = Array.isArray(data.errors)
+                ? data.errors.map((e) => e.message).join("; ")
+                : data.error || `HTTP ${res.status}`;
+              throw new Error(details || "Publish failed");
+            }
+            const ver = data.version?.version;
+            return {
+              version: ver,
+              url: `/documents/${encodeURIComponent(cfg.pubId)}/v/${ver}`,
+            };
+          },
+          onCreateAnnotation: (payload) =>
+            pushAsync("editor_create_annotation", payload),
+          onReviewAnnotation: (id, status, extra) =>
+            pushAsync("editor_review_annotation", {
+              id,
+              status,
+              ...(extra || {}),
+            }),
+          onReplyAnnotation: (parentId, nodeId, body) =>
+            pushAsync("editor_reply_annotation", {
+              parent_id: parentId,
+              node_id: nodeId,
+              body,
+            }),
+          onDeleteAnnotation: (id) =>
+            pushAsync("editor_delete_annotation", { id }),
+        });
+
+        this._editor = handle;
+        this.handleEvent("annotations_updated", ({ annotations }) => {
+          if (this._editor && Array.isArray(annotations)) {
+            this._editor.setAnnotations(annotations);
+          }
+        });
+      },
+      destroyed() {
+        this._editor?.destroy();
+        this._editor = null;
+      },
+    },
+
     DocEditable: {
       mounted() {
         let lastSaved = this.el.innerText;

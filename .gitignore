@@ -4,6 +4,7 @@ renderer/dist/
 server/_build/
 server/deps/
 server/priv/static/assets/
+server/priv/static/editor/
 server/priv/uploads/
 server/tmp/
 cli/bin/

@@ -82,7 +82,9 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_incorporate_proposals",
                  "alexandria_get_draft",
                  "alexandria_apply_draft_op",
-                 "alexandria_publish_draft"
+                 "alexandria_publish_draft",
+                 "alexandria_apply_edit",
+                 "alexandria_propose_suggestion"
                ])
 
       # 5. tools/call alexandria_validate succeeds on example XML

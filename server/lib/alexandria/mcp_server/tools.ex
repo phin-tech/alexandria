@@ -779,4 +779,123 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 16. alexandria_apply_edit (Yjs / y_ex live co-editing)
+  # ---------------------------------------------------------------------------
+  defmodule ApplyEdit do
+    @moduledoc "Apply a live collaborative edit directly to the Yjs document room (synced in real time to open TipTap editors). Requires bearer auth and author or editor role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_apply_edit"
+
+    alias Alexandria.MCPServer.Tools
+    alias Alexandria.YDoc
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :action, {:enum, ["replace_node_text", "insert_paragraph", "set_meta"]}, required: true, description: "Edit operation to apply on the live Y.Doc"
+      field :node_id, :string, description: "Target element id (required for replace_node_text; optional custom id for insert_paragraph)"
+      field :text, :string, description: "Text content for replace_node_text or insert_paragraph"
+      field :field, {:enum, ["title", "subtitle", "status"]}, description: "Metadata field for set_meta"
+      field :value, :string, description: "Metadata value for set_meta"
+      field :agent_name, :string, description: "Optional agent identifier recorded with the edit"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :edit, fn user, doc, _role ->
+          edit = %{
+            "action" => Tools.get_arg(params, :action),
+            "node_id" => Tools.get_arg(params, :node_id),
+            "text" => Tools.get_arg(params, :text),
+            "field" => Tools.get_arg(params, :field),
+            "value" => Tools.get_arg(params, :value)
+          }
+
+          agent = Tools.get_arg(params, :agent_name) || "mcp-agent"
+
+          case YDoc.apply_agent_edit(doc, edit, user) do
+            {:ok, result} ->
+              Tools.ok(%{"edit" => Map.put(result, :agent, agent), "document_id" => doc.id})
+
+            {:error, :node_not_found} ->
+              Tools.err(%{"error" => "node_not_found", "message" => "No element with that id exists in the live Y.Doc"})
+
+            {:error, reason} ->
+              Tools.err(%{"error" => to_string(reason)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 17. alexandria_propose_suggestion (dual-anchored live comment/revision)
+  # ---------------------------------------------------------------------------
+  defmodule ProposeSuggestion do
+    @moduledoc "Post a live suggestion/revision or comment anchored to a node and optional text quote, broadcast immediately to open TipTap editors. Requires bearer auth and commenter/editor/author role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_propose_suggestion"
+
+    alias Alexandria.Collaboration
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :node_id, :string, required: true, description: "Target stable node_id"
+      field :body, :string, required: true, description: "Suggested revision or comment body"
+      field :kind, {:enum, ["revision", "comment", "definition"]}, description: "Suggestion kind (defaults to revision)"
+      field :anchor_quote, :string, description: "Exact quoted text for inline decoration highlighting"
+      field :prefix, :string, description: "Optional W3C TextQuoteSelector prefix context"
+      field :suffix, :string, description: "Optional W3C TextQuoteSelector suffix context"
+      field :term, :string, description: "Required when kind is definition"
+      field :title, :string, description: "Optional heading"
+      field :agent_name, :string, description: "Agent identifier stored in origin metadata"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :comment, fn user, doc, _role ->
+          agent = Tools.get_arg(params, :agent_name) || "mcp-agent"
+
+          attrs = %{
+            "node_id" => Tools.get_arg(params, :node_id),
+            "kind" => Tools.get_arg(params, :kind) || "revision",
+            "body" => Tools.get_arg(params, :body),
+            "anchor_quote" => Tools.get_arg(params, :anchor_quote),
+            "prefix" => Tools.get_arg(params, :prefix),
+            "suffix" => Tools.get_arg(params, :suffix),
+            "term" => Tools.get_arg(params, :term),
+            "title" => Tools.get_arg(params, :title),
+            "origin" => %{"agent" => agent}
+          }
+
+          case Annotations.create(user, doc, attrs) do
+            {:ok, ann} ->
+              Phoenix.PubSub.broadcast(
+                Alexandria.PubSub,
+                Collaboration.topic(doc),
+                {:annotations_updated, doc.id}
+              )
+
+              Tools.ok(%{"annotation" => Presenters.annotation(ann)})
+
+            {:error, :forbidden} ->
+              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot propose suggestions"})
+
+            {:error, %Ecto.Changeset{} = cs} ->
+              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
 end

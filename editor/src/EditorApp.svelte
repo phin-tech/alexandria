@@ -1,0 +1,1096 @@
+<script lang="ts">
+  import { onMount, onDestroy, tick } from 'svelte';
+  import { Editor } from '@tiptap/core';
+  import StarterKit from '@tiptap/starter-kit';
+  import BubbleMenu from '@tiptap/extension-bubble-menu';
+  import Collaboration from '@tiptap/extension-collaboration';
+  import CollaborationCaret from '@tiptap/extension-collaboration-caret';
+  import DragHandle from '@tiptap/extension-drag-handle';
+  import * as Y from 'yjs';
+  import { Awareness } from 'y-protocols/awareness';
+  import { Socket } from 'phoenix';
+  import { PhoenixChannelProvider } from 'y-phoenix-channel';
+  import { astToProseMirror, isSafeHref, proseMirrorToXml } from './codec';
+  import { CiteMark, TermMark } from './extensions/marks';
+  import {
+    AlexandriaBlockquote,
+    AlexandriaTable,
+    AlexandriaTableCell,
+    AlexandriaTableHeader,
+    AlexandriaTableRow,
+    CalloutNode,
+    ChartNode,
+    ComparisonNode,
+    ComparisonPlainNode,
+    ComparisonTechnicalNode,
+    DefinitionNode,
+    MermaidFigureNode,
+    createCodeBlockExtension,
+    createUniqueIdExtension,
+  } from './extensions/nodes';
+  import { SlashCommand } from './extensions/slashCommand';
+  import {
+    CommentsExtension,
+    captureAnchorFromSelection,
+    commentPluginKey,
+  } from './extensions/comments';
+  import type {
+    AnnotationRecord,
+    CapturedAnchor,
+    CollaboratorPresence,
+    DocumentMetaState,
+    EditorConfig,
+    Reference,
+  } from './types';
+
+  const DEFAULT_COLORS = ['#1d4ed8', '#0f766e', '#b45309', '#7c3aed', '#be123c', '#0369a1'];
+
+  function pickUserColor(id: string, provided?: string): string {
+    if (provided && /^#[0-9a-fA-F]{3,8}$/.test(provided)) return provided;
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) {
+      hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+    }
+    return DEFAULT_COLORS[hash % DEFAULT_COLORS.length]!;
+  }
+
+  let { config }: { config: EditorConfig } = $props();
+
+  // Derived permissions
+  const canEdit = $derived(config.role === 'author' || config.role === 'editor');
+  const canComment = $derived(
+    config.role === 'author' || config.role === 'editor' || config.role === 'commenter',
+  );
+  const userColor = $derived(pickUserColor(config.user.id, config.user.color));
+
+  // DOM refs
+  let mountEl: HTMLDivElement | undefined = $state();
+  let bubbleMenuEl: HTMLDivElement | undefined = $state();
+  let railEl: HTMLElement | undefined = $state();
+  let titleEl: HTMLTextAreaElement | undefined = $state();
+  let subtitleEl: HTMLTextAreaElement | undefined = $state();
+
+  // Reactive UI state
+  let syncStatus: 'synced' | 'syncing' | 'local' = $state('local');
+  let docTitle = $state('');
+  let docSubtitle = $state('');
+  let currentVersion = $state(1);
+  let publishing = $state(false);
+  let toast: { message: string; url?: string; error?: boolean } | null = $state(null);
+  let collaborators: CollaboratorPresence[] = $state([]);
+  let annotations: AnnotationRecord[] = $state([]);
+  let activeAnnotationId: string | null = $state(null);
+  let showLinkInput = $state(false);
+  let linkUrl = $state('');
+  let isBold = $state(false);
+  let isItalic = $state(false);
+  let isCode = $state(false);
+  let isLink = $state(false);
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+
+  // Comment composer state
+  let composerAnchor: CapturedAnchor | null = $state(null);
+  let composerKind: 'comment' | 'revision' | 'definition' = $state('comment');
+  let composerBody = $state('');
+  let composerSubmitting = $state(false);
+
+  // Reply state
+  let replyOpenFor: string | null = $state(null);
+  let replyBody = $state('');
+
+  // Right-margin vertical anchor offsets (thread id -> px top offset)
+  let cardOffsets: Record<string, number> = $state({});
+  let railMinHeight = $state(160);
+
+  // Non-reactive runtime references
+  let editor: Editor | null = null;
+  let ydoc: Y.Doc | null = null;
+  let metaMap: Y.Map<unknown> | null = null;
+  let refsArray: Y.Array<Reference> | null = null;
+  let awareness: Awareness | null = null;
+  let phoenixSocket: Socket | null = null;
+  let phoenixProvider: PhoenixChannelProvider | null = null;
+  let seedTimer: ReturnType<typeof setTimeout> | null = null;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let layoutRaf: number | null = null;
+
+  // Derived thread grouping
+  const rootThreads = $derived(annotations.filter((a) => !a.parent_id));
+  const repliesByParent = $derived.by(() => {
+    const map = new Map<string, AnnotationRecord[]>();
+    for (const ann of annotations) {
+      if (!ann.parent_id) continue;
+      const list = map.get(ann.parent_id) ?? [];
+      list.push(ann);
+      map.set(ann.parent_id, list);
+    }
+    return map;
+  });
+
+  function showToast(message: string, opts?: { url?: string; error?: boolean }) {
+    if (toastTimer) clearTimeout(toastTimer);
+    toast = { message, url: opts?.url, error: opts?.error };
+    toastTimer = setTimeout(() => {
+      toast = null;
+    }, 4500);
+  }
+
+  function autoResize(el: HTMLTextAreaElement | undefined) {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }
+
+  function readMetaState(): DocumentMetaState {
+    const astMeta = config.initialAst.meta ?? {};
+    const m = metaMap;
+    return {
+      id: (typeof m?.get('id') === 'string' ? (m.get('id') as string) : config.initialAst.id) || config.docId,
+      lang: (typeof m?.get('lang') === 'string' ? (m.get('lang') as string) : config.initialAst.lang) || 'en',
+      title: docTitle || config.initialAst.title || 'Untitled Document',
+      subtitle: docSubtitle.trim() ? docSubtitle : null,
+      summary: config.initialAst.summary ?? null,
+      authors: Array.isArray(m?.get('authors'))
+        ? (m!.get('authors') as string[])
+        : (astMeta.authors ?? []),
+      tags: Array.isArray(m?.get('tags')) ? (m!.get('tags') as string[]) : (astMeta.tags ?? []),
+      status:
+        (typeof m?.get('status') === 'string' ? (m.get('status') as string) : astMeta.status) ??
+        'draft',
+      created:
+        (typeof m?.get('created') === 'string' ? (m.get('created') as string) : astMeta.created) ??
+        null,
+      updated: new Date().toISOString(),
+    };
+  }
+
+  function readReferences(): Reference[] {
+    if (refsArray && refsArray.length > 0) {
+      return refsArray.toArray();
+    }
+    return config.initialAst.references ?? [];
+  }
+
+  export function getXml(): string {
+    if (!editor) return '';
+    return proseMirrorToXml(editor.getJSON(), readMetaState(), readReferences());
+  }
+
+  export function setAnnotations(list: AnnotationRecord[]) {
+    annotations = Array.isArray(list) ? list : [];
+    pushAnnotationsToPlugin();
+    scheduleLayoutCards();
+  }
+
+  function pushAnnotationsToPlugin() {
+    if (!editor || editor.isDestroyed) return;
+    editor.view.dispatch(
+      editor.state.tr.setMeta(commentPluginKey, {
+        annotations,
+        activeId: activeAnnotationId,
+      }),
+    );
+  }
+
+  function scheduleLayoutCards() {
+    if (layoutRaf !== null) cancelAnimationFrame(layoutRaf);
+    layoutRaf = requestAnimationFrame(() => {
+      layoutRaf = null;
+      if (!railEl || !mountEl) return;
+      const railRect = railEl.getBoundingClientRect();
+      const next: Record<string, number> = {};
+      const entries: Array<{ id: string; desiredTop: number; height: number }> = [];
+
+      for (const thread of rootThreads) {
+        const highlight = mountEl.querySelector(
+          `[data-annotation-id="${CSS.escape(thread.id)}"]`,
+        ) as HTMLElement | null;
+        const cardEl = railEl.querySelector(
+          `[data-thread-card-id="${CSS.escape(thread.id)}"]`,
+        ) as HTMLElement | null;
+        const height = cardEl ? cardEl.offsetHeight : 110;
+        let desiredTop = 36;
+        if (highlight) {
+          const rect = highlight.getBoundingClientRect();
+          desiredTop = Math.max(28, rect.top - railRect.top);
+        }
+        entries.push({ id: thread.id, desiredTop, height });
+      }
+
+      entries.sort((a, b) => a.desiredTop - b.desiredTop);
+      let cursor = 28;
+      for (const entry of entries) {
+        const top = Math.max(cursor, entry.desiredTop);
+        next[entry.id] = top;
+        cursor = top + entry.height + 10;
+      }
+      cardOffsets = next;
+      railMinHeight = Math.max(160, cursor + 24);
+    });
+  }
+
+  function seedMetaAndRefsIfEmpty() {
+    if (!ydoc || !metaMap || !refsArray) return;
+    ydoc.transact(() => {
+      if (!metaMap!.has('title')) {
+        metaMap!.set('id', config.initialAst.id);
+        metaMap!.set('lang', config.initialAst.lang || 'en');
+        metaMap!.set('title', config.initialAst.title || '');
+        metaMap!.set('subtitle', config.initialAst.subtitle ?? '');
+        metaMap!.set('authors', config.initialAst.meta?.authors ?? []);
+        metaMap!.set('tags', config.initialAst.meta?.tags ?? []);
+        metaMap!.set('status', config.initialAst.meta?.status ?? 'draft');
+        if (config.initialAst.meta?.created) {
+          metaMap!.set('created', config.initialAst.meta.created);
+        }
+      }
+      if (refsArray!.length === 0 && (config.initialAst.references?.length ?? 0) > 0) {
+        refsArray!.push(config.initialAst.references!);
+      }
+    }, 'alexandria-seed');
+  }
+
+  function seedContentIfEmpty() {
+    if (!editor || !ydoc || editor.isDestroyed) return;
+    const fragment = ydoc.getXmlFragment('content');
+    if (fragment.length === 0) {
+      if (!canEdit && syncStatus === 'synced') {
+        syncTitleFromMap();
+        return;
+      }
+      const pmDoc = astToProseMirror(config.initialAst);
+      editor.commands.setContent(pmDoc, { emitUpdate: false });
+      seedMetaAndRefsIfEmpty();
+      syncTitleFromMap();
+      scheduleLayoutCards();
+    } else {
+      syncTitleFromMap();
+    }
+  }
+
+  function syncTitleFromMap() {
+    if (!metaMap) return;
+    const nextTitle = typeof metaMap.get('title') === 'string' ? (metaMap.get('title') as string) : '';
+    const nextSub =
+      typeof metaMap.get('subtitle') === 'string' ? (metaMap.get('subtitle') as string) : '';
+    if (document.activeElement !== titleEl) {
+      docTitle = nextTitle;
+    }
+    if (document.activeElement !== subtitleEl) {
+      docSubtitle = nextSub;
+    }
+    void tick().then(() => {
+      autoResize(titleEl);
+      autoResize(subtitleEl);
+    });
+  }
+
+  function handleTitleInput(e: Event) {
+    if (!canEdit || !metaMap) return;
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    docTitle = val;
+    metaMap.set('title', val);
+    autoResize(titleEl);
+  }
+
+  function handleSubtitleInput(e: Event) {
+    if (!canEdit || !metaMap) return;
+    const val = (e.currentTarget as HTMLTextAreaElement).value;
+    docSubtitle = val;
+    metaMap.set('subtitle', val);
+    autoResize(subtitleEl);
+  }
+
+  function updateToolbarState(ed: Editor) {
+    isBold = ed.isActive('bold');
+    isItalic = ed.isActive('italic');
+    isCode = ed.isActive('code');
+    isLink = ed.isActive('link');
+    canUndo = ed.can().undo();
+    canRedo = ed.can().redo();
+  }
+
+  function openLinkEditor() {
+    if (!editor || !canEdit) return;
+    const prev = editor.getAttributes('link')?.href;
+    linkUrl = typeof prev === 'string' ? prev : '';
+    showLinkInput = true;
+  }
+
+  function applyLink() {
+    if (!editor || !canEdit) return;
+    const trimmed = linkUrl.trim();
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+    } else if (isSafeHref(trimmed)) {
+      editor.chain().focus().extendMarkRange('link').setLink({ href: trimmed }).run();
+    } else {
+      showToast('Use https://, http://, mailto:, or a relative link.', { error: true });
+    }
+    showLinkInput = false;
+  }
+
+  function startCommentFromSelection() {
+    if (!editor || !ydoc || !canComment) return;
+    const { from, to } = editor.state.selection;
+    if (to <= from) return;
+    composerAnchor = captureAnchorFromSelection(editor, ydoc);
+    composerKind = 'comment';
+    composerBody = '';
+    activeAnnotationId = null;
+    pushAnnotationsToPlugin();
+    scheduleLayoutCards();
+  }
+
+  async function submitComposer() {
+    if (!composerAnchor || !composerBody.trim() || !config.onCreateAnnotation) {
+      composerAnchor = null;
+      return;
+    }
+    composerSubmitting = true;
+    try {
+      const created = await config.onCreateAnnotation({
+        node_id: composerAnchor.node_id,
+        kind: composerKind,
+        body: composerBody.trim(),
+        anchor_quote: composerAnchor.anchor_quote,
+        prefix: composerAnchor.prefix,
+        suffix: composerAnchor.suffix,
+        rel_start: composerAnchor.rel_start,
+        rel_end: composerAnchor.rel_end,
+      });
+      if (created && typeof created === 'object' && 'id' in created) {
+        const rec = created as AnnotationRecord;
+        annotations = [...annotations.filter((a) => a.id !== rec.id), rec];
+        activeAnnotationId = rec.id;
+        pushAnnotationsToPlugin();
+      }
+      composerAnchor = null;
+      composerBody = '';
+      showToast('Comment added');
+      scheduleLayoutCards();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to create comment', { error: true });
+    } finally {
+      composerSubmitting = false;
+    }
+  }
+
+  async function reviewThread(id: string, status: string) {
+    if (!config.onReviewAnnotation) return;
+    try {
+      await config.onReviewAnnotation(id, status);
+      annotations = annotations.map((a) => (a.id === id ? { ...a, status } : a));
+      pushAnnotationsToPlugin();
+      scheduleLayoutCards();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Review action failed', { error: true });
+    }
+  }
+
+  async function submitReply(parent: AnnotationRecord) {
+    if (!replyBody.trim() || !config.onReplyAnnotation) return;
+    try {
+      const created = await config.onReplyAnnotation(parent.id, parent.node_id, replyBody.trim());
+      if (created && typeof created === 'object' && 'id' in created) {
+        const rec = created as AnnotationRecord;
+        annotations = [...annotations, rec];
+      }
+      replyBody = '';
+      replyOpenFor = null;
+      scheduleLayoutCards();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to post reply', { error: true });
+    }
+  }
+
+  async function deleteThread(id: string) {
+    if (!config.onDeleteAnnotation) return;
+    try {
+      await config.onDeleteAnnotation(id);
+      annotations = annotations.filter((a) => a.id !== id && a.parent_id !== id);
+      if (activeAnnotationId === id) activeAnnotationId = null;
+      pushAnnotationsToPlugin();
+      scheduleLayoutCards();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to delete comment', { error: true });
+    }
+  }
+
+  async function handlePublish() {
+    if (!canEdit || !config.onPublish || publishing) return;
+    publishing = true;
+    try {
+      const xml = getXml();
+      const result = await config.onPublish(xml);
+      currentVersion = result.version;
+      showToast(`Published v${result.version}`, { url: result.url });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Publish failed', { error: true });
+    } finally {
+      publishing = false;
+    }
+  }
+
+  function selectThread(id: string) {
+    activeAnnotationId = activeAnnotationId === id ? null : id;
+    pushAnnotationsToPlugin();
+    if (activeAnnotationId && mountEl) {
+      const el = mountEl.querySelector(`[data-annotation-id="${CSS.escape(activeAnnotationId)}"]`);
+      el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    scheduleLayoutCards();
+  }
+
+  function refreshCollaborators() {
+    if (!awareness) return;
+    const states = Array.from(awareness.getStates().entries());
+    const list: CollaboratorPresence[] = [];
+    for (const [clientId, state] of states) {
+      const user = (state as { user?: { id?: string; name?: string; color?: string; role?: string } })?.user;
+      if (!user?.name) continue;
+      list.push({
+        clientId,
+        id: user.id,
+        name: user.name,
+        color: user.color ?? pickUserColor(String(clientId)),
+        role: user.role,
+      });
+    }
+    collaborators = list;
+  }
+
+  function createDragHandleEl(): HTMLElement {
+    const el = document.createElement('div');
+    el.className = 'ax-drag-handle';
+    el.setAttribute('aria-label', 'Drag block to reorder');
+    el.title = 'Drag to reorder';
+    el.textContent = '⋮⋮';
+    return el;
+  }
+
+  function userInitials(name: string): string {
+    return name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('');
+  }
+
+  onMount(() => {
+    docTitle = config.initialAst.title || '';
+    docSubtitle = config.initialAst.subtitle ?? '';
+    currentVersion = config.version ?? 1;
+    annotations = Array.isArray(config.annotations) ? [...config.annotations] : [];
+
+    ydoc = new Y.Doc();
+    metaMap = ydoc.getMap<unknown>('meta');
+    refsArray = ydoc.getArray<Reference>('references');
+    awareness = new Awareness(ydoc);
+    awareness.setLocalStateField('user', {
+      id: config.user.id,
+      name: config.user.name,
+      color: userColor,
+      role: config.role,
+    });
+    awareness.on('change', refreshCollaborators);
+    refreshCollaborators();
+
+    metaMap.observe(() => {
+      syncTitleFromMap();
+    });
+
+    // Optional live sync via y-phoenix-channel (graceful standalone fallback!)
+    let providerForCaret: { awareness: Awareness } = { awareness };
+    const shouldTrySocket = Boolean(config.socketToken || config.socketUrl);
+    if (shouldTrySocket) {
+      syncStatus = 'syncing';
+      try {
+        const socketUrl = config.socketUrl ?? '/collab';
+        const params = config.socketToken ? { token: config.socketToken } : {};
+        phoenixSocket = new Socket(socketUrl, {
+          params,
+          reconnectAfterMs: (tries: number) => Math.min(10000, [1000, 2000, 5000][tries - 1] ?? 10000),
+        });
+        phoenixSocket.connect();
+
+        phoenixProvider = new PhoenixChannelProvider(
+          phoenixSocket,
+          `doc:${config.docId}:collab`,
+          ydoc,
+          {
+            awareness,
+            disableBc: false,
+          },
+        );
+        providerForCaret = phoenixProvider;
+
+        phoenixProvider.on('sync', (isSynced: boolean) => {
+          if (isSynced) {
+            syncStatus = 'synced';
+            if (seedTimer) {
+              clearTimeout(seedTimer);
+              seedTimer = null;
+            }
+            seedContentIfEmpty();
+          }
+        });
+        phoenixProvider.on('status', ({ status }: { status: string }) => {
+          if (status === 'disconnected') {
+            syncStatus = 'local';
+            seedContentIfEmpty();
+          } else if (status === 'connecting' && syncStatus !== 'synced') {
+            syncStatus = 'syncing';
+          }
+        });
+
+        // Graceful fallback if collab socket isn't live yet (e.g. Phase 1 standalone)
+        seedTimer = setTimeout(() => {
+          if (syncStatus !== 'synced') {
+            syncStatus = 'local';
+            seedContentIfEmpty();
+          }
+        }, 1200);
+      } catch {
+        syncStatus = 'local';
+        seedContentIfEmpty();
+      }
+    } else {
+      syncStatus = 'local';
+    }
+
+    const extensions = [
+      StarterKit.configure({
+        undoRedo: false,
+        codeBlock: false,
+        blockquote: false,
+        heading: { levels: [2, 3, 4] },
+        link: {
+          openOnClick: false,
+          autolink: true,
+          validate: (href) => isSafeHref(href),
+          HTMLAttributes: {
+            rel: 'noopener noreferrer nofollow',
+          },
+        },
+      }),
+      CiteMark,
+      TermMark,
+      AlexandriaBlockquote,
+      CalloutNode,
+      DefinitionNode,
+      ComparisonNode,
+      ComparisonPlainNode,
+      ComparisonTechnicalNode,
+      MermaidFigureNode,
+      ChartNode,
+      AlexandriaTable.configure({ resizable: false }),
+      AlexandriaTableRow,
+      AlexandriaTableHeader,
+      AlexandriaTableCell,
+      createCodeBlockExtension(),
+      createUniqueIdExtension(),
+      Collaboration.configure({
+        document: ydoc,
+        field: 'content',
+      }),
+      CollaborationCaret.configure({
+        provider: providerForCaret,
+        user: {
+          id: config.user.id,
+          name: config.user.name,
+          color: userColor,
+          role: config.role,
+        },
+      }),
+      SlashCommand,
+      CommentsExtension.configure({
+        initialAnnotations: annotations,
+        onSelectAnnotation: (id) => {
+          activeAnnotationId = id;
+          pushAnnotationsToPlugin();
+          scheduleLayoutCards();
+        },
+      }),
+    ];
+
+    if (bubbleMenuEl && (canEdit || canComment)) {
+      extensions.push(
+        BubbleMenu.configure({
+          element: bubbleMenuEl,
+          updateDelay: 80,
+          shouldShow: ({ state, from, to }) => {
+            if (to <= from) return false;
+            if (state.selection.empty) return false;
+            return canEdit || canComment;
+          },
+          options: {
+            placement: 'top',
+            offset: 8,
+            flip: true,
+            shift: { padding: 10 },
+          },
+        }),
+      );
+    }
+
+    if (canEdit) {
+      extensions.push(
+        DragHandle.configure({
+          render: createDragHandleEl,
+          computePositionConfig: {
+            placement: 'left-start',
+          },
+        }),
+      );
+    }
+
+    editor = new Editor({
+      element: mountEl,
+      editable: canEdit,
+      extensions,
+      onCreate: () => {
+        if (!shouldTrySocket) {
+          seedContentIfEmpty();
+        }
+        void tick().then(() => {
+          autoResize(titleEl);
+          autoResize(subtitleEl);
+          scheduleLayoutCards();
+        });
+      },
+      onSelectionUpdate: ({ editor: ed }) => {
+        updateToolbarState(ed);
+        if (showLinkInput && ed.state.selection.empty) {
+          showLinkInput = false;
+        }
+      },
+      onTransaction: ({ editor: ed }) => {
+        updateToolbarState(ed);
+        scheduleLayoutCards();
+      },
+    });
+
+    const onResize = () => scheduleLayoutCards();
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+    };
+  });
+
+  onDestroy(() => {
+    if (seedTimer) clearTimeout(seedTimer);
+    if (toastTimer) clearTimeout(toastTimer);
+    if (layoutRaf !== null) cancelAnimationFrame(layoutRaf);
+    phoenixProvider?.destroy();
+    phoenixSocket?.disconnect();
+    editor?.destroy();
+    ydoc?.destroy();
+    editor = null;
+    ydoc = null;
+  });
+</script>
+
+<div class="ax-editor-root" data-role={config.role}>
+  <!-- Single Calm Top Bar -->
+  <header class="ax-topbar">
+    <div class="ax-topbar-left">
+      {#if config.backUrl}
+        <a class="ax-topbar-link" href={config.backUrl}>← Library</a>
+      {/if}
+      <span
+        class={[
+          'ax-status-pill',
+          syncStatus === 'synced' && 'is-synced',
+          syncStatus === 'syncing' && 'is-syncing',
+          syncStatus === 'local' && 'is-local',
+        ]}
+        aria-live="polite"
+      >
+        <span class="ax-status-dot"></span>
+        {#if syncStatus === 'synced'}
+          Saved
+        {:else if syncStatus === 'syncing'}
+          Syncing…
+        {:else}
+          Local draft
+        {/if}
+      </span>
+      <span class="ax-role-chip">{config.role}</span>
+    </div>
+
+    <div class="ax-topbar-right">
+      {#if collaborators.length > 0}
+        <div class="ax-avatars" aria-label="Active collaborators">
+          {#each collaborators.slice(0, 5) as person (person.clientId)}
+            <span
+              class="ax-avatar"
+              style="background: {person.color}"
+              title="{person.name}{person.role ? ` (${person.role})` : ''}"
+            >
+              {userInitials(person.name)}
+            </span>
+          {/each}
+        </div>
+      {/if}
+
+      {#if canEdit}
+        <button
+          type="button"
+          class="ax-icon-btn"
+          title="Undo (Cmd/Ctrl+Z)"
+          aria-label="Undo"
+          disabled={!canUndo}
+          onclick={() => editor?.chain().focus().undo().run()}
+        >
+          ↶
+        </button>
+        <button
+          type="button"
+          class="ax-icon-btn"
+          title="Redo (Cmd/Ctrl+Shift+Z)"
+          aria-label="Redo"
+          disabled={!canRedo}
+          onclick={() => editor?.chain().focus().redo().run()}
+        >
+          ↷
+        </button>
+      {/if}
+
+      {#if canEdit && config.onPublish}
+        <button
+          type="button"
+          class="ax-publish-btn"
+          disabled={publishing}
+          onclick={handlePublish}
+        >
+          {publishing ? 'Publishing…' : `Publish v${currentVersion + 1}`}
+        </button>
+      {/if}
+
+      {#if config.manageUrl}
+        <a class="ax-topbar-link" href={config.manageUrl}>Manage →</a>
+      {/if}
+    </div>
+  </header>
+
+  <!-- Floating Bubble Menu (hidden until TipTap positions it on text selection) -->
+  <div
+    class="ax-bubble-menu"
+    bind:this={bubbleMenuEl}
+    style="visibility: hidden;"
+    role="toolbar"
+    aria-label="Text formatting and comment"
+  >
+    {#if showLinkInput && canEdit}
+      <form
+        class="ax-link-popover"
+        onsubmit={(e) => {
+          e.preventDefault();
+          applyLink();
+        }}
+      >
+        <input
+          type="url"
+          class="ax-link-input"
+          placeholder="https://…"
+          bind:value={linkUrl}
+          aria-label="Link URL"
+        />
+        <button type="submit" class="ax-bubble-btn is-active">Apply</button>
+        <button type="button" class="ax-bubble-btn" onclick={() => (showLinkInput = false)}>
+          ✕
+        </button>
+      </form>
+    {:else}
+      {#if canEdit}
+        <button
+          type="button"
+          class={['ax-bubble-btn', isBold && 'is-active']}
+          title="Bold"
+          onclick={() => editor?.chain().focus().toggleBold().run()}
+        >
+          <strong>B</strong>
+        </button>
+        <button
+          type="button"
+          class={['ax-bubble-btn', isItalic && 'is-active']}
+          title="Italic"
+          onclick={() => editor?.chain().focus().toggleItalic().run()}
+        >
+          <em>I</em>
+        </button>
+        <button
+          type="button"
+          class={['ax-bubble-btn', isCode && 'is-active']}
+          title="Inline code"
+          onclick={() => editor?.chain().focus().toggleCode().run()}
+        >
+          <code>&lt;/&gt;</code>
+        </button>
+        <button
+          type="button"
+          class={['ax-bubble-btn', isLink && 'is-active']}
+          title="Link"
+          onclick={openLinkEditor}
+        >
+          Link
+        </button>
+        <span class="ax-bubble-divider"></span>
+      {/if}
+      {#if canComment}
+        <button
+          type="button"
+          class="ax-bubble-btn ax-bubble-comment"
+          title="Add comment on selection"
+          onclick={startCommentFromSelection}
+        >
+          💬 Comment
+        </button>
+      {/if}
+    {/if}
+  </div>
+
+  <!-- Main Workspace: Editorial Paper Canvas + Right Margin Comment Rail -->
+  <main class={['ax-workspace', !canComment && rootThreads.length === 0 && 'no-rail']}>
+    <article class="ax-canvas-column">
+      <div class="ax-doc-header">
+        <textarea
+          bind:this={titleEl}
+          class="ax-doc-title-input"
+          rows="1"
+          placeholder="Untitled Document"
+          value={docTitle}
+          readonly={!canEdit}
+          aria-label="Document title"
+          oninput={handleTitleInput}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              subtitleEl?.focus();
+            }
+          }}
+        ></textarea>
+        <textarea
+          bind:this={subtitleEl}
+          class="ax-doc-subtitle-input"
+          rows="1"
+          placeholder={canEdit ? 'Add a subtitle…' : ''}
+          value={docSubtitle}
+          readonly={!canEdit}
+          aria-label="Document subtitle"
+          oninput={handleSubtitleInput}
+          onkeydown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              editor?.commands.focus('start');
+            }
+          }}
+        ></textarea>
+      </div>
+
+      <div class="ax-editor-mount" bind:this={mountEl}></div>
+    </article>
+
+    {#if canComment || rootThreads.length > 0}
+      <aside
+        class="ax-margin-rail"
+        bind:this={railEl}
+        style={`min-height: ${railMinHeight}px;`}
+        aria-label="Comments"
+      >
+        <div class="ax-rail-header">
+          <span>Comments ({rootThreads.length})</span>
+        </div>
+
+        {#if composerAnchor}
+          <div class="ax-comment-card is-active">
+            <div class="ax-comment-card-head">
+              <span class="ax-comment-author">{config.user.name}</span>
+              <select class="ax-kind-select" bind:value={composerKind} aria-label="Annotation kind">
+                <option value="comment">Comment</option>
+                <option value="revision">Revision</option>
+                <option value="definition">Definition</option>
+              </select>
+            </div>
+            {#if composerAnchor.anchor_quote}
+              <blockquote class="ax-comment-quote">“{composerAnchor.anchor_quote}”</blockquote>
+            {/if}
+            <textarea
+              class="ax-composer-textarea"
+              placeholder="Write feedback or a suggested edit…"
+              bind:value={composerBody}
+              aria-label="Comment text"
+            ></textarea>
+            <div class="ax-comment-actions">
+              <button
+                type="button"
+                class="ax-mini-btn is-primary"
+                disabled={composerSubmitting || !composerBody.trim()}
+                onclick={submitComposer}
+              >
+                {composerSubmitting ? 'Posting…' : 'Comment'}
+              </button>
+              <button
+                type="button"
+                class="ax-mini-btn"
+                onclick={() => {
+                  composerAnchor = null;
+                  composerBody = '';
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        {/if}
+
+        {#if rootThreads.length === 0 && !composerAnchor}
+          <div class="ax-empty-rail">
+            Select any phrase to start a threaded comment or revision.
+          </div>
+        {/if}
+
+        {#each rootThreads as thread (thread.id)}
+          <div
+            class={['ax-comment-card', activeAnnotationId === thread.id && 'is-active']}
+            data-thread-card-id={thread.id}
+            style={cardOffsets[thread.id] && !composerAnchor ? `position: absolute; left: 0; right: 0; top: ${cardOffsets[thread.id]}px;` : ''}
+            onclick={() => selectThread(thread.id)}
+            role="button"
+            tabindex="0"
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') selectThread(thread.id);
+            }}
+          >
+            <div class="ax-comment-card-head">
+              <span class="ax-comment-author">
+                {thread.author_label ?? thread.origin_label ?? 'Reviewer'}
+              </span>
+              <span class="ax-comment-status is-{thread.status || 'open'}">
+                {thread.status || 'open'}
+              </span>
+            </div>
+
+            {#if thread.anchor_quote}
+              <blockquote class="ax-comment-quote">“{thread.anchor_quote}”</blockquote>
+            {/if}
+
+            <p class="ax-comment-body">{thread.body}</p>
+
+            {#if (repliesByParent.get(thread.id) ?? []).length > 0}
+              <div class="ax-comment-replies">
+                {#each repliesByParent.get(thread.id) ?? [] as reply (reply.id)}
+                  <div class="ax-comment-reply">
+                    <span class="ax-comment-author">
+                      {reply.author_label ?? reply.origin_label ?? 'Reviewer'}
+                    </span>
+                    <p class="ax-comment-body">{reply.body}</p>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+
+            {#if replyOpenFor === thread.id}
+              <div
+                onclick={(e) => e.stopPropagation()}
+                onkeydown={(e) => e.stopPropagation()}
+                role="presentation"
+              >
+                <textarea
+                  class="ax-composer-textarea"
+                  placeholder="Write a reply…"
+                  bind:value={replyBody}
+                  aria-label="Reply text"
+                ></textarea>
+                <div class="ax-comment-actions">
+                  <button
+                    type="button"
+                    class="ax-mini-btn is-primary"
+                    disabled={!replyBody.trim()}
+                    onclick={() => submitReply(thread)}
+                  >
+                    Reply
+                  </button>
+                  <button
+                    type="button"
+                    class="ax-mini-btn"
+                    onclick={() => {
+                      replyOpenFor = null;
+                      replyBody = '';
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <div
+                class="ax-comment-actions"
+                onclick={(e) => e.stopPropagation()}
+                onkeydown={(e) => e.stopPropagation()}
+                role="presentation"
+              >
+                {#if canEdit && config.onReviewAnnotation && thread.status === 'open'}
+                  <button
+                    type="button"
+                    class="ax-mini-btn is-primary"
+                    onclick={() => reviewThread(thread.id, 'accepted')}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    type="button"
+                    class="ax-mini-btn"
+                    onclick={() => reviewThread(thread.id, 'revised')}
+                  >
+                    Revise
+                  </button>
+                  <button
+                    type="button"
+                    class="ax-mini-btn is-danger"
+                    onclick={() => reviewThread(thread.id, 'rejected')}
+                  >
+                    Reject
+                  </button>
+                {/if}
+                {#if canComment && config.onReplyAnnotation}
+                  <button
+                    type="button"
+                    class="ax-mini-btn"
+                    onclick={() => {
+                      replyOpenFor = thread.id;
+                      replyBody = '';
+                    }}
+                  >
+                    Reply
+                  </button>
+                {/if}
+                {#if canEdit && config.onDeleteAnnotation}
+                  <button
+                    type="button"
+                    class="ax-mini-btn is-danger"
+                    onclick={() => deleteThread(thread.id)}
+                  >
+                    Delete
+                  </button>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </aside>
+    {/if}
+  </main>
+
+  {#if toast}
+    <div class={['ax-toast', toast.error && 'is-error']} role="status" aria-live="polite">
+      <span>{toast.message}</span>
+      {#if toast.url}
+        <a href={toast.url}>View →</a>
+      {/if}
+    </div>
+  {/if}
+</div>

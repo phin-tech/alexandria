@@ -94,6 +94,8 @@
   let composerKind: 'comment' | 'revision' | 'definition' = $state('comment');
   let composerBody = $state('');
   let composerSubmitting = $state(false);
+  let composerTop: number | null = $state(null);
+  let composerTextareaEl: HTMLTextAreaElement | undefined = $state();
 
   // Reply state
   let replyOpenFor: string | null = $state(null);
@@ -200,7 +202,18 @@
       if (!railEl || !mountEl) return;
       const railRect = railEl.getBoundingClientRect();
       const next: Record<string, number> = {};
-      const entries: Array<{ id: string; desiredTop: number; height: number }> = [];
+      const entries: Array<{ id: string; desiredTop: number; height: number; isComposer?: boolean }> = [];
+
+      if (composerAnchor && composerTop !== null) {
+        const compEl = railEl.querySelector('[data-composer-card]') as HTMLElement | null;
+        const height = compEl ? compEl.offsetHeight : 185;
+        entries.push({
+          id: '__composer__',
+          desiredTop: Math.max(28, composerTop),
+          height,
+          isComposer: true,
+        });
+      }
 
       for (const thread of rootThreads) {
         const highlight = mountEl.querySelector(
@@ -218,11 +231,20 @@
         entries.push({ id: thread.id, desiredTop, height });
       }
 
-      entries.sort((a, b) => a.desiredTop - b.desiredTop);
+      entries.sort((a, b) => {
+        if (a.desiredTop !== b.desiredTop) return a.desiredTop - b.desiredTop;
+        if (a.isComposer) return -1;
+        if (b.isComposer) return 1;
+        return 0;
+      });
       let cursor = 28;
       for (const entry of entries) {
         const top = Math.max(cursor, entry.desiredTop);
-        next[entry.id] = top;
+        if (entry.isComposer) {
+          composerTop = top;
+        } else {
+          next[entry.id] = top;
+        }
         cursor = top + entry.height + 10;
       }
       cardOffsets = next;
@@ -346,17 +368,32 @@
     if (!editor || !ydoc || !canComment) return;
     const { from, to } = editor.state.selection;
     if (to <= from) return;
+    let desiredTop = 28;
+    if (railEl) {
+      const railRect = railEl.getBoundingClientRect();
+      try {
+        const coords = editor.view.coordsAtPos(from);
+        desiredTop = Math.max(28, coords.top - railRect.top - 8);
+      } catch {
+        desiredTop = 28;
+      }
+    }
     composerAnchor = captureAnchorFromSelection(editor, ydoc);
+    composerTop = desiredTop;
     composerKind = 'comment';
     composerBody = '';
     activeAnnotationId = null;
     pushAnnotationsToPlugin();
-    scheduleLayoutCards();
+    void tick().then(() => {
+      scheduleLayoutCards();
+      composerTextareaEl?.focus({ preventScroll: true });
+    });
   }
 
   async function submitComposer() {
     if (!composerAnchor || !composerBody.trim() || !config.onCreateAnnotation) {
       composerAnchor = null;
+      composerTop = null;
       return;
     }
     composerSubmitting = true;
@@ -378,6 +415,7 @@
         pushAnnotationsToPlugin();
       }
       composerAnchor = null;
+      composerTop = null;
       composerBody = '';
       showToast('Comment added');
       scheduleLayoutCards();
@@ -927,7 +965,11 @@
         </div>
 
         {#if composerAnchor}
-          <div class="ax-comment-card is-active">
+          <div
+            class="ax-comment-card is-active"
+            data-composer-card
+            style={composerTop !== null ? `position: absolute; left: 0; right: 0; top: ${composerTop}px; z-index: 5;` : ''}
+          >
             <div class="ax-comment-card-head">
               <span class="ax-comment-author">{config.user.name}</span>
               <select class="ax-kind-select" bind:value={composerKind} aria-label="Annotation kind">
@@ -940,6 +982,7 @@
               <blockquote class="ax-comment-quote">“{composerAnchor.anchor_quote}”</blockquote>
             {/if}
             <textarea
+              bind:this={composerTextareaEl}
               class="ax-composer-textarea"
               placeholder="Write feedback or a suggested edit…"
               bind:value={composerBody}
@@ -959,6 +1002,7 @@
                 class="ax-mini-btn"
                 onclick={() => {
                   composerAnchor = null;
+                  composerTop = null;
                   composerBody = '';
                 }}
               >
@@ -978,7 +1022,7 @@
           <div
             class={['ax-comment-card', activeAnnotationId === thread.id && 'is-active']}
             data-thread-card-id={thread.id}
-            style={cardOffsets[thread.id] && !composerAnchor ? `position: absolute; left: 0; right: 0; top: ${cardOffsets[thread.id]}px;` : ''}
+            style={cardOffsets[thread.id] ? `position: absolute; left: 0; right: 0; top: ${cardOffsets[thread.id]}px;` : ''}
             onclick={() => selectThread(thread.id)}
             role="button"
             tabindex="0"

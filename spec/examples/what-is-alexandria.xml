@@ -16,6 +16,7 @@
     <tag>mcp</tag>
     <status>published</status>
     <created>2026-12-21T14:45:00Z</created>
+    <updated>2026-12-21T20:30:00Z</updated>
   </meta>
 
   <section id="overview">
@@ -135,21 +136,28 @@
       <paragraph>
         This very page demonstrates Alexandria's built-in block library: comparisons,
         glossary definitions with hover tooltips, syntax-tagged code snippets, tables,
-        native SVG charts, Mermaid &amp; ASCII diagrams, callouts, quotes, ordered
-        and unordered lists, and linked citations.
+        native SVG charts (<inline-code>bar</inline-code>, <inline-code>line</inline-code>,
+        <inline-code>area</inline-code>, <inline-code>pie</inline-code>, and
+        <inline-code>scatter</inline-code> with a zero-JS <em>View as table</em> toggle),
+        <inline-math>a^2 + b^2 = c^2</inline-math> math formulas, Mermaid &amp; ASCII
+        diagrams, callouts, quotes, ordered and unordered lists, and linked citations.
       </paragraph>
 
       <chart id="chart-surface" type="bar" unit="items">
         <title>Platform Capability Surface</title>
         <caption>Counts across Alexandria's current contract and server implementation.</caption>
         <series name="Count">
-          <point label="MCP Tools" value="16"/>
-          <point label="Block Types" value="11"/>
+          <point label="MCP Tools" value="20"/>
+          <point label="AI Providers" value="13"/>
+          <point label="Block Types" value="12"/>
+          <point label="Chart Types" value="5"/>
           <point label="Callout Kinds" value="5"/>
           <point label="RBAC Roles" value="4"/>
           <point label="Publish Kinds" value="3"/>
         </series>
       </chart>
+
+      <math id="math-sha-example" caption="Zero-JS escaped math block with expandable LaTeX source">H(m) = \sum_{i=1}^{n} p_i \log_2 \frac{1}{p_i}</math>
 
       <definition id="def-mcp">
         <term>MCP</term>
@@ -232,19 +240,49 @@
     </table>
 
     <list id="list-collab" ordered="true">
-      <item><strong>Anchored annotations</strong> — attach threaded comments, glossary definitions, footnotes, or revisions to stable node IDs and quoted text passages.</item>
+      <item><strong>Anchored annotations &amp; inline redlines</strong> — attach threaded comments, glossary definitions, footnotes, or revisions to stable node IDs and quoted text. Open revision proposals render inline with red strikethrough and green suggested replacement text directly on the editor canvas.</item>
       <item><strong>Direct vs. review mode</strong> — auto-accept author/editor definitions and revisions in Direct mode, or require explicit Accept/Revise/Reject in Review mode.</item>
-      <item><strong>Proposal incorporation</strong> — bake accepted XML proposals directly into an immutable new version <inline-code>vN+1</inline-code> with full provenance notes.</item>
-      <item><strong>Live Yjs co-editing</strong> — TipTap v3 + <inline-code>y_ex</inline-code> rooms synchronize humans and AI agents in real time over <inline-code>/collab</inline-code>, including drag-reorder blocks, slash commands, Mermaid previews, and sanitized SVG/<inline-code>.excalidraw</inline-code> uploads.</item>
+      <item><strong>Version diff &amp; one-click restore</strong> — compare any two immutable snapshots side by line at <inline-code>/documents/&lt;slug&gt;/diff</inline-code> and restore historical versions as <inline-code>vN+1</inline-code>.</item>
+      <item><strong>Subpages &amp; multi-tab documents</strong> — nest child tabs under any parent document with a live tab bar in the editor and cycle-protected parent management.</item>
+      <item><strong>Folders, templates, backlinks &amp; full-text search</strong> — organize docs into folders, mark reusable templates, duplicate/fork any readable doc, discover cross-document backlinks, and search full document bodies.</item>
+      <item><strong>Unlisted share links, embeds &amp; email invites</strong> — create revocable capability links (<inline-code>/s/&lt;token&gt;</inline-code>) with optional expiration, embed docs in chrome-less iframes (<inline-code>/embed/&lt;slug&gt;</inline-code>), and send 30-day invite links (<inline-code>/invites/&lt;token&gt;</inline-code>) before teammates create an account.</item>
+      <item><strong>Notifications &amp; webhooks</strong> — track comments, <inline-code>@agent</inline-code> requests, reviews, and restores in <inline-code>/notifications</inline-code> or dispatch JSON events to an HTTPS webhook.</item>
+      <item><strong>Live Yjs co-editing</strong> — TipTap v3 + <inline-code>y_ex</inline-code> rooms synchronize humans and AI agents in real time over <inline-code>/collab</inline-code>, with a live heading Outline tab, drag-reorder blocks, <inline-code>/</inline-code> slash commands (incl. <inline-code>/math</inline-code>), BubbleMenu <inline-code>@agent</inline-code>/Simplify/Polish actions, Mermaid previews, and sanitized SVG/<inline-code>.excalidraw</inline-code> uploads.</item>
       <item><strong>HTML report commenting</strong> — a read-only serve-time <inline-code>postMessage</inline-code> bridge lets readers highlight text and jump back to quotes inside sandboxed reports without altering the stored file hash.</item>
     </list>
   </section>
 
-  <section id="agents">
-    <heading>Connecting AI Agents (MCP &amp; HTTP API)</heading>
+  <section id="in-editor-ai">
+    <heading>Built-in AI Providers &amp; Local Agent Worker</heading>
     <paragraph>
-      Alexandria exposes <strong>16 MCP tools</strong> over Streamable HTTP at
-      <inline-code>/mcp</inline-code>, with both <term ref="def-oauth">OAuth 2.1</term>
+      Powered by <link href="https://hex.pm/packages/req_llm">req_llm</link> <cite ref="ref-req-llm">[4]</cite>,
+      Alexandria stays provider-independent while letting teams pick how <inline-code>@agent</inline-code>,
+      <strong>Simplify</strong>, and <strong>Polish</strong> actions run — with every AI output posted
+      strictly as a reviewable proposal annotation, never auto-applied.
+    </paragraph>
+
+    <list id="list-ai-modes" ordered="false">
+      <item><strong>Admin instance defaults</strong> — admins configure a workspace provider, model, encrypted API key, and BYOK policy directly at <inline-code>/settings/ai</inline-code> (persisted in Postgres, no redeploy required).</item>
+      <item><strong>13 built-in providers</strong> — Anthropic (Claude), OpenAI, Google (Gemini), OpenRouter, Fireworks AI, Groq, xAI (Grok), Mistral, DeepSeek, Ollama, LM Studio, vLLM, and any custom OpenAI-compatible <inline-code>base_url</inline-code>.</item>
+      <item><strong>Encrypted per-user BYOK</strong> — users can supply their own API key (encrypted at rest via <inline-code>Plug.Crypto</inline-code>, write-only in the browser) when allowed by the admin.</item>
+      <item><strong>Local CLI worker (<inline-code>alexandria agent-watch</inline-code>)</strong> — keep subscriptions local with zero server keys by watching open <inline-code>@agent</inline-code> comments with <inline-code>claude -p</inline-code>, <inline-code>codex exec -</inline-code>, or <inline-code>ollama run</inline-code>.</item>
+    </list>
+
+    <code id="code-cli-workflows" language="bash" filename="alexandria-workflows.sh" caption="Diff, restore, fork, share, and local agent worker CLI commands">alexandria diff what-is-alexandria --from 1 --to 2
+alexandria restore what-is-alexandria 1
+alexandria fork what-is-alexandria --folder "RFCs"
+alexandria share create what-is-alexandria --label "Board review" --expires-in-days 30
+alexandria agent-watch all --cmd "claude -p"</code>
+  </section>
+
+  <section id="agents">
+    <heading>Connecting AI Agents (MCP, MCP Apps &amp; HTTP API)</heading>
+    <paragraph>
+      Alexandria exposes <strong>20 MCP tools</strong> plus an
+      <strong>MCP Apps (<inline-code>ui://</inline-code>)</strong> preview card resource
+      (<inline-code>ui://alexandria/documents/{id}/preview</inline-code>) <cite ref="ref-mcp-apps">[5]</cite>
+      over Streamable HTTP at <inline-code>/mcp</inline-code>, with both
+      <term ref="def-oauth">OAuth 2.1</term>
       (PKCE <inline-code>S256</inline-code> + Dynamic Client Registration) <cite ref="ref-oauth">[3]</cite>
       and revocable personal bearer tokens (<inline-code>alex_*</inline-code>).
     </paragraph>
@@ -284,6 +322,8 @@
       <item><strong>Reading &amp; history</strong> — <inline-code>alexandria_list_documents</inline-code>, <inline-code>alexandria_get_document</inline-code>, <inline-code>alexandria_list_versions</inline-code>, <inline-code>alexandria_get_source</inline-code>, <inline-code>alexandria_get_manifest</inline-code>, <inline-code>alexandria_get_ast</inline-code>.</item>
       <item><strong>Comments &amp; proposals</strong> — <inline-code>alexandria_list_annotations</inline-code>, <inline-code>alexandria_create_annotation</inline-code>, <inline-code>alexandria_review_annotation</inline-code>, <inline-code>alexandria_incorporate_proposals</inline-code>.</item>
       <item><strong>Live co-editing</strong> — <inline-code>alexandria_apply_edit</inline-code>, <inline-code>alexandria_propose_suggestion</inline-code>.</item>
+      <item><strong>Diff, restore, fork &amp; backlinks</strong> — <inline-code>alexandria_diff_versions</inline-code>, <inline-code>alexandria_restore_version</inline-code>, <inline-code>alexandria_fork_document</inline-code>, <inline-code>alexandria_list_backlinks</inline-code>.</item>
+      <item><strong>MCP Apps UI resource</strong> — <inline-code>ui://alexandria/documents/{id}/preview</inline-code> (<inline-code>text/html;profile=mcp-app</inline-code>).</item>
     </list>
   </section>
 
@@ -307,17 +347,21 @@
         <inline-code>#fragment</inline-code>. Uploaded SVGs are sanitized and served
         with <inline-code>default-src 'none'</inline-code>. Interactive HTML reports
         run inside <inline-code>sandbox="allow-scripts allow-downloads"</inline-code>
-        on a separate origin with zero cookies and no API access.
+        on a separate origin with zero cookies, no API access, and a non-removable
+        serve-time banner reminding viewers that content is user- or AI-generated.
       </paragraph>
     </callout>
 
     <callout id="callout-offline" kind="important">
-      <title>Zero lock-in exports</title>
+      <title>Zero lock-in exports &amp; presentations</title>
       <paragraph>
-        Every XML and Markdown version can be exported as an offline standalone HTML
+        Every XML and Markdown version can be exported as a Word document
+        (<inline-code>/export/docx</inline-code>), printed or saved as PDF
+        (<inline-code>/print</inline-code>), presented as a keyboard-navigable slide deck
+        (<inline-code>/present</inline-code>), downloaded as an offline standalone HTML
         file with local images inlined as base64 data URIs
-        (<inline-code>?standalone=1&amp;download=1</inline-code>), as clean Markdown
-        (<inline-code>/md</inline-code>), or as raw source, AST, and manifest JSON.
+        (<inline-code>?standalone=1&amp;download=1</inline-code>), fetched as clean Markdown
+        (<inline-code>/md</inline-code>), or retrieved as raw source, AST, and manifest JSON.
       </paragraph>
     </callout>
   </section>
@@ -365,7 +409,7 @@
 
     <list id="list-guides" ordered="false">
       <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/publishing.md">Publishing Guide</link> — Semantic XML, GitHub Flavored Markdown, HTML reports, and <inline-code>/md</inline-code> exports.</item>
-      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/mcp.md">MCP Integration Guide</link> — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 16 tools.</item>
+      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/mcp.md">MCP Integration Guide</link> — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 20 tools + MCP Apps.</item>
       <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/collaboration.md">Collaboration, Roles &amp; Annotations</link> — RBAC, review mode, live Yjs co-editing, and sandboxed report commenting.</item>
       <item><link href="https://alexandria.phin.tech/settings/mcp">In-app MCP Guide</link> — copy-ready connection snippets using this instance's live URL.</item>
     </list>
@@ -392,6 +436,20 @@
       <url>https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1</url>
       <year>2025</year>
       <note>PKCE S256, Protected Resource Metadata (RFC 9728), and Dynamic Client Registration (RFC 7591).</note>
+    </reference>
+    <reference id="ref-req-llm">
+      <title>ReqLLM — Composable Multi-Provider LLM Client for Elixir</title>
+      <authors>ReqLLM / Jido Maintainers</authors>
+      <url>https://hex.pm/packages/req_llm</url>
+      <year>2026</year>
+      <note>Powers Alexandria's admin instance defaults and encrypted BYOK provider calls.</note>
+    </reference>
+    <reference id="ref-mcp-apps">
+      <title>MCP Apps — Bringing UI Capabilities to MCP Clients</title>
+      <authors>Model Context Protocol Working Group</authors>
+      <url>https://blog.modelcontextprotocol.io/posts/2026-01-26-mcp-apps/</url>
+      <year>2026</year>
+      <note>Standard for sandboxed ui:// interactive preview resources rendered inside MCP hosts.</note>
     </reference>
   </references>
 </document>

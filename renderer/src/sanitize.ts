@@ -43,7 +43,7 @@ const CALLOUT_KINDS = new Set<CalloutKind>([
 
 const DIAGRAM_FORMATS = new Set<DiagramFormat>(['ascii', 'mermaid', 'dot']);
 const TABLE_ALIGNS = new Set<TableAlign>(['left', 'center', 'right']);
-const CHART_TYPES = new Set<ChartType>(['bar', 'line']);
+const CHART_TYPES = new Set<ChartType>(['bar', 'line', 'area', 'pie', 'scatter']);
 
 const MAX_SECTION_DEPTH = 16;
 const MAX_INLINE_DEPTH = 32;
@@ -386,6 +386,8 @@ function validateInline(value: unknown, path: string, depth: number): Inline {
       return { type: 'text', text: assertString(value.text, `${path}.text`) };
     case 'code':
       return { type: 'code', text: assertString(value.text, `${path}.text`) };
+    case 'math':
+      return { type: 'math', text: assertString(value.text, `${path}.text`) };
     case 'strong':
       return {
         type: 'strong',
@@ -659,6 +661,17 @@ function validateBlock(value: unknown, path: string, sectionDepth: number): Bloc
         paragraphs: validateInlineParagraphList(value.paragraphs, `${path}.paragraphs`),
         attribution: assertNullableString(value.attribution, `${path}.attribution`),
       };
+
+    case 'math': {
+      const display = value.display === 'inline' ? 'inline' : 'block';
+      return {
+        type: 'math',
+        id,
+        content: assertString(value.content, `${path}.content`),
+        caption: assertNullableString(value.caption, `${path}.caption`),
+        display,
+      };
+    }
 
     default:
       throw new ValidationError(`unknown block type: ${String(type)}`, `${path}.type`);

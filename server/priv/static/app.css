@@ -764,7 +764,7 @@ a:hover {
   display: block;
   margin-top: 0.5rem;
   padding: 0.55rem 0.75rem;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--warn-border);
   border-radius: 4px;
   font-family: var(--font-mono);

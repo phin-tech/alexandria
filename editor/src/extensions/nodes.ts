@@ -5,6 +5,7 @@ import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table
 import UniqueID from '@tiptap/extension-unique-id';
 import { common, createLowlight } from 'lowlight';
 import { renderMermaidSafe } from '../mermaid';
+import { highlightMermaidInto } from '../mermaidHighlight';
 import type { CalloutKind, ChartSeries, DiagramFormat, TableAlign } from '../types';
 
 const CALLOUT_KINDS: CalloutKind[] = ['note', 'tip', 'warning', 'caution', 'important'];
@@ -436,12 +437,20 @@ export const ComparisonNode = Node.create({
 // MermaidFigure Node (<figure alt="..."><diagram format="mermaid">...</diagram></figure>)
 // ---------------------------------------------------------------------------
 
-export const MermaidFigureNode = Node.create({
+export interface MermaidFigureOptions {
+  pubId?: string;
+}
+
+export const MermaidFigureNode = Node.create<MermaidFigureOptions>({
   name: 'mermaidFigure',
   group: 'block',
   atom: true,
   selectable: true,
   draggable: true,
+
+  addOptions() {
+    return { pubId: '' };
+  },
 
   addAttributes() {
     return {
@@ -468,6 +477,7 @@ export const MermaidFigureNode = Node.create({
   },
 
   addNodeView() {
+    const pubId = this.options.pubId ?? '';
     return ({ node, view, getPos }) => {
       let currentNode = node;
       let editing = false;
@@ -504,11 +514,39 @@ export const MermaidFigureNode = Node.create({
       sourcePanel.className = 'editor-figure-source';
       sourcePanel.hidden = true;
 
+      // Syntax-highlighted overlay editor for Mermaid source
+      const codeWrap = document.createElement('div');
+      codeWrap.className = 'editor-figure-code-wrap';
+
+      const highlightPre = document.createElement('pre');
+      highlightPre.className = 'editor-figure-highlight';
+      highlightPre.setAttribute('aria-hidden', 'true');
+      const highlightCode = document.createElement('code');
+      highlightPre.appendChild(highlightCode);
+
       const textarea = document.createElement('textarea');
       textarea.className = 'editor-figure-textarea';
       textarea.rows = 6;
       textarea.spellcheck = false;
       textarea.placeholder = 'graph LR\n  A --> B';
+
+      codeWrap.append(highlightPre, textarea);
+
+      const syncHighlight = (text: string, fmt: string) => {
+        if (fmt === 'mermaid') {
+          highlightMermaidInto(highlightCode, text);
+          codeWrap.classList.add('is-highlighted');
+        } else {
+          highlightCode.textContent = text.endsWith('\n') ? `${text} ` : text;
+          codeWrap.classList.remove('is-highlighted');
+        }
+      };
+
+      const syncScroll = () => {
+        highlightPre.scrollTop = textarea.scrollTop;
+        highlightPre.scrollLeft = textarea.scrollLeft;
+      };
+      textarea.addEventListener('scroll', syncScroll);
 
       const metaRow = document.createElement('div');
       metaRow.className = 'editor-figure-meta-row';
@@ -524,25 +562,43 @@ export const MermaidFigureNode = Node.create({
       captionInput.placeholder = 'Figure caption…';
 
       metaRow.append(formatSelect, altInput, captionInput);
-      sourcePanel.append(textarea, metaRow);
+      sourcePanel.append(codeWrap, metaRow);
 
       const figcaption = document.createElement('figcaption');
       figcaption.className = 'figure-caption';
 
+      const resolveImageUrl = (src: string): string => {
+        const trimmed = src.trim();
+        if (!trimmed) return '';
+        if (trimmed.startsWith('/api/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+          return trimmed;
+        }
+        if (pubId) {
+          return `/api/v1/documents/${encodeURIComponent(pubId)}/assets/${encodeURIComponent(trimmed)}`;
+        }
+        return trimmed;
+      };
+
       const renderPreview = () => {
         const fmt = String(currentNode.attrs.format ?? 'mermaid');
         const code = String(currentNode.attrs.code ?? '');
+        const src = typeof currentNode.attrs.src === 'string' ? currentNode.attrs.src.trim() : '';
+        const isImage = Boolean(src) && !code.trim();
         const caption = String(currentNode.attrs.caption ?? '').trim();
-        const alt = String(currentNode.attrs.alt ?? 'Diagram');
+        const alt = String(currentNode.attrs.alt ?? (isImage ? 'Image' : 'Diagram'));
 
         if (currentNode.attrs.id) dom.setAttribute('data-node-id', String(currentNode.attrs.id));
         formatSelect.value = fmt;
+        formatSelect.hidden = isImage;
         formatSelect.disabled = !view.editable;
+        codeWrap.hidden = isImage;
         toggleBtn.hidden = !view.editable;
+        toggleBtn.textContent = editing ? 'Done' : isImage ? 'Caption / Alt' : 'Edit source';
 
         if (document.activeElement !== textarea && textarea.value !== code) {
           textarea.value = code;
         }
+        syncHighlight(textarea.value, fmt);
         if (document.activeElement !== altInput && altInput.value !== alt) {
           altInput.value = alt;
         }
@@ -551,7 +607,15 @@ export const MermaidFigureNode = Node.create({
         }
 
         preview.innerHTML = '';
-        if (fmt === 'mermaid') {
+        preview.classList.toggle('is-image', isImage);
+        if (isImage) {
+          const img = document.createElement('img');
+          img.className = 'editor-figure-image';
+          img.src = resolveImageUrl(src);
+          img.alt = alt;
+          img.loading = 'lazy';
+          preview.appendChild(img);
+        } else if (fmt === 'mermaid') {
           const svg = renderMermaidSafe(code);
           if (svg) {
             preview.innerHTML = svg;
@@ -581,17 +645,26 @@ export const MermaidFigureNode = Node.create({
       };
 
       formatSelect.addEventListener('change', () => {
+        syncHighlight(textarea.value, formatSelect.value);
         commitAttrs({ format: formatSelect.value });
       });
 
       toggleBtn.addEventListener('click', () => {
         editing = !editing;
         sourcePanel.hidden = !editing;
-        toggleBtn.textContent = editing ? 'Done' : 'Edit source';
-        if (editing) textarea.focus();
+        const code = String(currentNode.attrs.code ?? '');
+        const src = typeof currentNode.attrs.src === 'string' ? currentNode.attrs.src.trim() : '';
+        const isImage = Boolean(src) && !code.trim();
+        toggleBtn.textContent = editing ? 'Done' : isImage ? 'Caption / Alt' : 'Edit source';
+        if (editing) {
+          if (isImage) captionInput.focus();
+          else textarea.focus();
+        }
       });
 
       textarea.addEventListener('input', () => {
+        syncHighlight(textarea.value, formatSelect.value);
+        syncScroll();
         if (debounceTimer) clearTimeout(debounceTimer);
         const val = textarea.value;
         debounceTimer = setTimeout(() => {

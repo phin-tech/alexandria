@@ -231,6 +231,26 @@
               }),
             onDeleteAnnotation: (id) =>
               pushAsync("editor_delete_annotation", { id }),
+            onUploadImage: cfg.createMode
+              ? undefined
+              : async (file) => {
+                  const form = new FormData();
+                  form.append("file", file);
+                  const res = await fetch(
+                    `/api/v1/documents/${encodeURIComponent(cfg.pubId)}/uploads`,
+                    {
+                      method: "POST",
+                      credentials: "same-origin",
+                      headers: { "x-csrf-token": csrfToken || "" },
+                      body: form,
+                    },
+                  );
+                  const data = await res.json().catch(() => ({}));
+                  if (!res.ok) {
+                    throw new Error(data.message || data.error || `Upload failed (${res.status})`);
+                  }
+                  return { name: data.name, url: data.url };
+                },
           });
         } catch (err) {
           console.error("TipTapEditor: failed to mount editor", err);

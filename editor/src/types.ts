@@ -293,6 +293,7 @@ export interface EditorConfig {
     body: string,
   ) => Promise<AnnotationRecord | unknown>;
   onDeleteAnnotation?: (id: string) => Promise<unknown>;
+  onUploadImage?: (file: File) => Promise<{ name: string; url: string }>;
   backUrl?: string;
   manageUrl?: string;
 }

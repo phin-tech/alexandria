@@ -57,6 +57,7 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/ast", DocumentController, :ast
     get "/documents/:id/versions/:version/diagrams/:node_id", DocumentController, :diagram
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
+    get "/documents/:id/assets/:name", DocumentController, :doc_asset
     get "/documents/:id/annotations", AnnotationController, :index
   end
 
@@ -72,6 +73,7 @@ defmodule AlexandriaWeb.Router do
     pipe_through [:api, :api_auth_csrf]
 
     post "/documents/:id/draft/publish_xml", DraftController, :publish_xml
+    post "/documents/:id/uploads", DocumentController, :upload_asset
   end
 
   # Authenticated API v1 mutations & token management

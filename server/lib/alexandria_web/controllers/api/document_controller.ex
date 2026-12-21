@@ -325,10 +325,10 @@ defmodule AlexandriaWeb.API.DocumentController do
       |> put_status(:bad_request)
       |> json(%{error: "invalid_asset_path", message: "Invalid asset path"})
     else
-      with_readable_version(conn, id, ver, fn _doc, version ->
+      with_readable_version(conn, id, ver, fn doc, version ->
         case Documents.get_asset(version, asset_name) do
           nil ->
-            not_found(conn, "Asset not found")
+            serve_doc_upload(conn, doc, asset_name)
 
           asset ->
             serve_artifact(conn, asset.storage_key, asset.content_type, [
@@ -336,6 +336,117 @@ defmodule AlexandriaWeb.API.DocumentController do
             ])
         end
       end)
+    end
+  end
+
+  @allowed_image_types %{
+    "image/png" => "png",
+    "image/jpeg" => "jpg",
+    "image/webp" => "webp",
+    "image/gif" => "gif"
+  }
+  @max_upload_bytes 10 * 1024 * 1024
+  @safe_upload_name ~r/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,120}$/
+
+  def upload_asset(conn, %{"id" => id} = params) do
+    case Documents.authorize_role(conn.assigns[:current_user], id, :edit) do
+      {:ok, doc, _role} ->
+        case Map.get(params, "file") do
+          %Plug.Upload{path: path, content_type: ct} ->
+            handle_image_upload(conn, doc, path, ct)
+
+          _ ->
+            conn
+            |> put_status(:bad_request)
+            |> json(%{error: "missing_file", message: "Expected multipart file field"})
+        end
+
+      {:error, :not_found} ->
+        not_found(conn, "Document not found")
+
+      {:error, :forbidden} ->
+        forbidden(conn)
+
+      {:error, :unauthorized} ->
+        unauthorized(conn)
+    end
+  end
+
+  def doc_asset(conn, %{"id" => id, "name" => name}) do
+    if not Regex.match?(@safe_upload_name, name) or String.contains?(name, "..") do
+      conn
+      |> put_status(:bad_request)
+      |> json(%{error: "invalid_asset_path", message: "Invalid asset name"})
+    else
+      with_readable_document(conn, id, fn doc ->
+        serve_doc_upload(conn, doc, name)
+      end)
+    end
+  end
+
+  defp handle_image_upload(conn, doc, path, content_type) do
+    ext = Map.get(@allowed_image_types, content_type)
+
+    cond do
+      is_nil(ext) ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{error: "unsupported_media_type", message: "Only PNG, JPEG, WebP, and GIF images are allowed"})
+
+      true ->
+        bytes = File.read!(path)
+
+        if byte_size(bytes) > @max_upload_bytes do
+          conn
+          |> put_status(:request_entity_too_large)
+          |> json(%{error: "file_too_large", message: "Images must be 10 MiB or smaller"})
+        else
+          name = "img-#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.#{ext}"
+          storage_key = "documents/#{doc.id}/assets/#{name}"
+
+          case Alexandria.Storage.put(storage_key, bytes) do
+            :ok ->
+              pub_id = Documents.public_id(doc)
+
+              conn
+              |> put_status(:created)
+              |> json(%{
+                name: name,
+                content_type: content_type,
+                byte_size: byte_size(bytes),
+                url: "/api/v1/documents/#{pub_id}/assets/#{name}"
+              })
+
+            {:error, reason} ->
+              conn
+              |> put_status(:internal_server_error)
+              |> json(%{error: "storage_error", message: inspect(reason)})
+          end
+        end
+    end
+  end
+
+  defp serve_doc_upload(conn, doc, name) do
+    if not Regex.match?(@safe_upload_name, name) or String.contains?(name, "..") do
+      not_found(conn, "Asset not found")
+    else
+      content_type =
+        case Path.extname(name) |> String.downcase() do
+          ".png" -> "image/png"
+          ".jpg" -> "image/jpeg"
+          ".jpeg" -> "image/jpeg"
+          ".webp" -> "image/webp"
+          ".gif" -> "image/gif"
+          _ -> "application/octet-stream"
+        end
+
+      storage_key = "documents/#{doc.id}/assets/#{name}"
+
+      serve_artifact(conn, storage_key, content_type, [
+        {"x-content-type-options", "nosniff"},
+        {"content-security-policy", "default-src 'none'"},
+        {"cache-control", "private, max-age=3600"}
+      ])
     end
   end
 

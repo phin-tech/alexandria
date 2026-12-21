@@ -910,22 +910,95 @@
   margin-top: 0.75rem;
 }
 
-.editor-figure-textarea {
-  width: 100%;
-  padding: 0.75rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--code-bg);
-  color: var(--code-ink);
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  line-height: 1.5;
-  resize: vertical;
+.figure-diagram-svg.is-image {
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  overflow: hidden;
 }
 
+.editor-figure-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+.editor-figure-code-wrap {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  overflow: hidden;
+}
+
+.editor-figure-highlight,
+.editor-figure-textarea {
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  padding: 0.75rem 0.85rem;
+  margin: 0;
+  border: none;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+  tab-size: 2;
+}
+
+.editor-figure-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  color: var(--code-ink);
+}
+
+.editor-figure-highlight code {
+  font-family: inherit;
+  font-size: inherit;
+  background: none;
+  padding: 0;
+}
+
+.editor-figure-textarea {
+  position: relative;
+  width: 100%;
+  display: block;
+  background: transparent;
+  color: var(--code-ink);
+  caret-color: var(--ink);
+  resize: vertical;
+  min-height: 120px;
+}
+
+.editor-figure-code-wrap.is-highlighted .editor-figure-textarea {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.editor-figure-textarea::selection {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.editor-figure-textarea:focus {
+  outline: none;
+}
+
+/* Mermaid Syntax Tokens (light & dark via theme vars) */
+.mm-keyword { color: var(--important-accent); font-weight: 600; }
+.mm-direction { color: var(--warning-accent); font-weight: 600; }
+.mm-arrow { color: var(--accent); font-weight: 600; }
+.mm-edge-label { color: var(--tip-accent); }
+.mm-string { color: var(--tip-accent); }
+.mm-comment { color: var(--ink-muted); font-style: italic; }
+.mm-bracket { color: var(--ink-secondary); }
+.mm-ident { color: var(--code-ink); }
+
 .editor-figure-meta-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  display: flex;
+  align-items: center;
   gap: 0.5rem;
   margin-top: 0.5rem;
 }

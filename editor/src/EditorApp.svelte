@@ -69,6 +69,41 @@
   let railEl: HTMLElement | undefined = $state();
   let titleEl: HTMLTextAreaElement | undefined = $state();
   let subtitleEl: HTMLTextAreaElement | undefined = $state();
+  let imageInputEl: HTMLInputElement | undefined = $state();
+
+  async function uploadAndInsertImage(file: File) {
+    if (!editor || !canEdit) return;
+    if (!config.onUploadImage) {
+      showToast('Publish v1 first to upload images.', { error: true });
+      return;
+    }
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      showToast('Only PNG, JPEG, WebP, and GIF images are supported.', { error: true });
+      return;
+    }
+    try {
+      showToast('Uploading image…');
+      const uploaded = await config.onUploadImage(file);
+      const cleanAlt = file.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() || 'Image';
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'mermaidFigure',
+          attrs: {
+            src: uploaded.name,
+            alt: cleanAlt,
+            caption: '',
+            format: 'mermaid',
+            code: '',
+          },
+        })
+        .run();
+      showToast('Image inserted');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Image upload failed', { error: true });
+    }
+  }
 
   // Reactive UI state
   let syncStatus: 'synced' | 'syncing' | 'local' = $state('local');
@@ -794,7 +829,7 @@
       ComparisonNode,
       ComparisonPlainNode,
       ComparisonTechnicalNode,
-      MermaidFigureNode,
+      MermaidFigureNode.configure({ pubId: config.pubId }),
       ChartNode,
       AlexandriaTable.configure({ resizable: false }),
       AlexandriaTableRow,
@@ -914,17 +949,58 @@
         themeMode = detail;
       }
     };
+    const onPickImage = () => {
+      if (!canEdit) return;
+      if (!config.onUploadImage) {
+        showToast('Publish v1 first to upload images.', { error: true });
+        return;
+      }
+      imageInputEl?.click();
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (!canEdit) return;
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+      const file = imgItem?.getAsFile();
+      if (file) {
+        e.preventDefault();
+        void uploadAndInsertImage(file);
+      }
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!canEdit) return;
+      const files = Array.from(e.dataTransfer?.files ?? []);
+      const imgFile = files.find((f) => f.type.startsWith('image/'));
+      if (imgFile) {
+        e.preventDefault();
+        void uploadAndInsertImage(imgFile);
+      }
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!canEdit) return;
+      if (Array.from(e.dataTransfer?.items ?? []).some((i) => i.type.startsWith('image/'))) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('alexandria-pick-image', onPickImage);
     window.addEventListener('alexandria-theme-change', onThemeChange);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, { passive: true });
     mountEl?.addEventListener('mouseover', onTermOver);
     mountEl?.addEventListener('mouseout', onTermOut);
+    mountEl?.addEventListener('paste', onPaste);
+    mountEl?.addEventListener('drop', onDrop);
+    mountEl?.addEventListener('dragover', onDragOver);
     return () => {
+      window.removeEventListener('alexandria-pick-image', onPickImage);
       window.removeEventListener('alexandria-theme-change', onThemeChange);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll);
       mountEl?.removeEventListener('mouseover', onTermOver);
       mountEl?.removeEventListener('mouseout', onTermOut);
+      mountEl?.removeEventListener('paste', onPaste);
+      mountEl?.removeEventListener('drop', onDrop);
+      mountEl?.removeEventListener('dragover', onDragOver);
     };
   });
 
@@ -1150,6 +1226,18 @@
       </div>
 
       <div class="ax-editor-mount" bind:this={mountEl}></div>
+      <input
+        bind:this={imageInputEl}
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/gif"
+        hidden
+        onchange={(e) => {
+          const input = e.currentTarget as HTMLInputElement;
+          const file = input.files?.[0];
+          input.value = '';
+          if (file) void uploadAndInsertImage(file);
+        }}
+      />
     </article>
 
     {#if canComment || allRootThreads.length > 0}

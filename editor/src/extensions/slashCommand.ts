@@ -160,6 +160,17 @@ const SLASH_ITEMS: SlashCommandItem[] = [
     },
   },
   {
+    id: 'image',
+    label: 'Image',
+    description: 'Upload and embed PNG, JPEG, WebP, or GIF',
+    icon: '🖼',
+    keywords: ['image', 'img', 'photo', 'picture', 'screenshot', 'upload'],
+    command: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).run();
+      window.dispatchEvent(new CustomEvent('alexandria-pick-image'));
+    },
+  },
+  {
     id: 'mermaid',
     label: 'Mermaid diagram',
     description: 'Live-rendered architecture diagram',

@@ -55,6 +55,7 @@
         <xs:element name="callout" type="calloutType"/>
         <xs:element name="definition" type="definitionType"/>
         <xs:element name="quote" type="quoteType"/>
+        <xs:element name="math" type="mathType"/>
         <xs:element name="section" type="sectionType"/>
       </xs:choice>
     </xs:sequence>
@@ -67,6 +68,7 @@
       <xs:element name="strong" type="inlineContent"/>
       <xs:element name="em" type="inlineContent"/>
       <xs:element name="inline-code" type="xs:string"/>
+      <xs:element name="inline-math" type="xs:string"/>
       <xs:element name="link" type="linkType"/>
       <xs:element name="cite" type="citeType"/>
       <xs:element name="term" type="termType"/>
@@ -216,6 +218,9 @@
         <xs:restriction base="xs:string">
           <xs:enumeration value="bar"/>
           <xs:enumeration value="line"/>
+          <xs:enumeration value="area"/>
+          <xs:enumeration value="pie"/>
+          <xs:enumeration value="scatter"/>
         </xs:restriction>
       </xs:simpleType>
     </xs:attribute>
@@ -258,6 +263,24 @@
       <xs:element name="attribution" type="xs:string" minOccurs="0"/>
     </xs:sequence>
     <xs:attribute name="id" type="xs:ID" use="optional"/>
+  </xs:complexType>
+
+  <!-- Math / LaTeX block (safe escaped rendering; zero author JS) -->
+  <xs:complexType name="mathType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="id" type="xs:ID" use="optional"/>
+        <xs:attribute name="caption" type="xs:string" use="optional"/>
+        <xs:attribute name="display" use="optional" default="block">
+          <xs:simpleType>
+            <xs:restriction base="xs:string">
+              <xs:enumeration value="block"/>
+              <xs:enumeration value="inline"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+      </xs:extension>
+    </xs:simpleContent>
   </xs:complexType>
 
   <!-- References / bibliography -->

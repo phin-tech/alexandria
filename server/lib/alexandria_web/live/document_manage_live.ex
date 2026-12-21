@@ -7,7 +7,7 @@ defmodule AlexandriaWeb.DocumentManageLive do
 
   use AlexandriaWeb, :live_view
 
-  alias Alexandria.{Annotations, Documents}
+  alias Alexandria.{Annotations, Documents, Publishing}
 
   @impl true
   def mount(params, _session, socket) do
@@ -40,6 +40,11 @@ defmodule AlexandriaWeb.DocumentManageLive do
            |> assign(:can_edit, role in [:author, :editor])
            |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
            |> assign(:collaborators, load_collaborators(doc, role))
+           |> assign(:share_links, if(role == :author, do: Documents.list_share_links(doc), else: []))
+           |> assign(:pending_invites, if(role == :author, do: Documents.list_invites(doc), else: []))
+           |> assign(:new_share_url, nil)
+           |> assign(:new_invite_url, nil)
+           |> assign(:backlinks, Documents.find_backlinks(user, doc))
            |> assign(:open_count, Annotations.count_open(doc))
            |> assign(:incorporatable_count, Annotations.count_incorporatable(doc))}
         end
@@ -150,15 +155,21 @@ defmodule AlexandriaWeb.DocumentManageLive do
     user = socket.assigns[:current_user]
     doc = socket.assigns.doc
 
-    case Documents.upsert_collaborator(user, doc, %{"email" => email, "role" => role}) do
-      {:ok, _collab} ->
+    case Documents.create_invite(user, doc, %{"email" => email, "role" => role}) do
+      {:ok, :collaborator, _collab} ->
         {:noreply,
          socket
          |> assign(:collaborators, load_collaborators(doc, socket.assigns.role))
          |> put_flash(:info, "Collaborator role saved.")}
 
-      {:error, :user_not_found} ->
-        {:noreply, put_flash(socket, :error, "No user account found for #{email}.")}
+      {:ok, :invite, _invite, raw_token} ->
+        invite_url = AlexandriaWeb.Endpoint.url() <> "/invites/" <> raw_token
+
+        {:noreply,
+         socket
+         |> assign(:pending_invites, Documents.list_invites(doc))
+         |> assign(:new_invite_url, invite_url)
+         |> put_flash(:info, "No account found yet — created a 30-day invite link for #{email}.")}
 
       {:error, :cannot_modify_owner} ->
         {:noreply, put_flash(socket, :error, "The document owner is always author.")}
@@ -167,7 +178,121 @@ defmodule AlexandriaWeb.DocumentManageLive do
         {:noreply, put_flash(socket, :error, "Only the author can manage collaborators.")}
 
       {:error, _} ->
-        {:noreply, put_flash(socket, :error, "Could not save collaborator.")}
+        {:noreply, put_flash(socket, :error, "Could not save collaborator or invite.")}
+    end
+  end
+
+  @impl true
+  def handle_event("revoke_invite", %{"id" => invite_id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    _ = Documents.revoke_invite(user, doc, invite_id)
+
+    {:noreply,
+     socket
+     |> assign(:pending_invites, Documents.list_invites(doc))
+     |> put_flash(:info, "Invitation revoked.")}
+  end
+
+  @impl true
+  def handle_event("create_share_link", params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Documents.create_share_link(user, doc, params) do
+      {:ok, _link, raw_token} ->
+        url = AlexandriaWeb.Endpoint.url() <> "/s/" <> raw_token
+
+        {:noreply,
+         socket
+         |> assign(:share_links, Documents.list_share_links(doc))
+         |> assign(:new_share_url, url)
+         |> put_flash(:info, "Unlisted share link created. Copy it now — it won't be shown again.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not create share link.")}
+    end
+  end
+
+  @impl true
+  def handle_event("revoke_share_link", %{"id" => link_id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    _ = Documents.revoke_share_link(user, doc, link_id)
+
+    {:noreply,
+     socket
+     |> assign(:share_links, Documents.list_share_links(doc))
+     |> put_flash(:info, "Share link revoked.")}
+  end
+
+  @impl true
+  def handle_event("restore_version", %{"version" => ver_s}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    pub_id = Documents.public_id(doc)
+
+    case Integer.parse(ver_s) do
+      {ver, ""} ->
+        case Publishing.restore_version(user, doc, ver) do
+          {:ok, %{document: updated, version: new_v}} ->
+            {:noreply,
+             socket
+             |> assign(:doc, updated)
+             |> assign(:version, new_v)
+             |> assign(:versions, Documents.list_versions(updated))
+             |> put_flash(:info, "Restored v#{ver} as immutable v#{new_v.version}.")}
+
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, "Only authors or editors can restore versions.")}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, "Restore failed: #{inspect(reason)}")}
+        end
+
+      _ ->
+        {:noreply, put_flash(socket, :error, "Invalid version number for #{pub_id}.")}
+    end
+  end
+
+  @impl true
+  def handle_event("fork_document", _params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Publishing.duplicate_document(user, doc) do
+      {:ok, %{document: new_doc}} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Duplicated to a new private copy.")
+         |> redirect(to: ~p"/documents/#{Documents.public_id(new_doc)}")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Sign in to duplicate this document.")}
+    end
+  end
+
+  @impl true
+  def handle_event("update_meta", params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    if Documents.can_manage?(user, doc) do
+      attrs = %{
+        folder: params["folder"],
+        webhook_url: params["webhook_url"],
+        is_template: params["is_template"] == "true"
+      }
+
+      case Documents.update_metadata(doc, attrs) do
+        {:ok, updated} ->
+          {:noreply, socket |> assign(:doc, updated) |> put_flash(:info, "Document settings saved.")}
+
+        {:error, _cs} ->
+          {:noreply, put_flash(socket, :error, "Invalid webhook URL (must start with https:// or http://localhost).")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Only the author can edit settings.")}
     end
   end
 
@@ -221,6 +346,11 @@ defmodule AlexandriaWeb.DocumentManageLive do
       </div>
       <div class="button-row">
         <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Back to document</a>
+        <a :if={@doc.kind != "html"} href={~p"/documents/#{@pub_id}/present?version=#{@version.version}"} class="btn btn-sm">Slides</a>
+        <a :if={length(@versions) >= 2} href={~p"/documents/#{@pub_id}/diff"} class="btn btn-sm">Diff</a>
+        <button :if={@current_user} type="button" phx-click="fork_document" class="btn btn-sm">
+          <%= if @doc.is_template, do: "Use template", else: "Duplicate" %>
+        </button>
         <%= if @can_manage do %>
           <%= if @doc.kind != "html" do %>
             <% next_mode = if @doc.review_mode == "review", do: "direct", else: "review" %>
@@ -259,13 +389,24 @@ defmodule AlexandriaWeb.DocumentManageLive do
         <h2 class="side-title">Versions (<%= length(@versions) %>)</h2>
         <div class="version-list">
           <%= for v <- @versions do %>
-            <a
-              href={~p"/documents/#{@pub_id}/v/#{v.version}"}
-              class={"version-item #{if v.version == @version.version, do: "version-item-active"}"}
-            >
-              <span>v<%= v.version %> · <%= v.title %></span>
-              <span class="mono" style="font-size: 0.76rem;"><%= short_hash(v.content_sha256) %></span>
-            </a>
+            <div class={"version-item #{if v.version == @version.version, do: "version-item-active"}"} style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+              <a href={~p"/documents/#{@pub_id}/v/#{v.version}"} style="text-decoration:none;color:inherit;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+                v<%= v.version %> · <%= v.title %>
+              </a>
+              <span style="display:flex;align-items:center;gap:0.35rem;flex-shrink:0;">
+                <a :if={v.version != @doc.latest_version} href={~p"/documents/#{@pub_id}/diff?from=#{v.version}&to=#{@doc.latest_version}"} class="btn btn-sm" style="padding:0.12rem 0.4rem;font-size:0.72rem;">Diff</a>
+                <button
+                  :if={@can_edit and v.version != @doc.latest_version}
+                  type="button"
+                  phx-click="restore_version"
+                  phx-value-version={v.version}
+                  data-confirm={"Restore v#{v.version} as immutable v#{@doc.latest_version + 1}?"}
+                  class="btn btn-sm"
+                  style="padding:0.12rem 0.4rem;font-size:0.72rem;"
+                >Restore</button>
+                <span class="mono" style="font-size: 0.72rem;"><%= short_hash(v.content_sha256) %></span>
+              </span>
+            </div>
           <% end %>
         </div>
       </div>
@@ -344,7 +485,84 @@ defmodule AlexandriaWeb.DocumentManageLive do
             </select>
             <button type="submit" class="btn btn-primary btn-sm">Add / update</button>
           </div>
+          <div :if={@pending_invites != []} style="margin-top:0.75rem;border-top:1px solid var(--border);padding-top:0.6rem;">
+            <div style="font-size:0.76rem;color:var(--ink-muted);margin-bottom:0.35rem;">Pending email invites (30-day)</div>
+            <div :for={inv <- @pending_invites} class="collab-row">
+              <div>
+                <div class="collab-email"><%= inv.email %></div>
+              </div>
+              <div class="collab-actions">
+                <.role_badge role={inv.role} />
+                <button type="button" phx-click="revoke_invite" phx-value-id={inv.id} class="btn btn-sm">Revoke</button>
+              </div>
+            </div>
+          </div>
+          <div :if={@new_invite_url} class="cli-box" style="margin-top:0.65rem;word-break:break-all;">
+            Invite link: <%= @new_invite_url %>
+          </div>
         </form>
+      </div>
+
+      <div :if={@can_manage} class="side-card">
+        <h2 class="side-title">Unlisted Share Links &amp; Embeds</h2>
+        <p style="margin: 0 0 0.65rem; font-size: 0.82rem; color: var(--ink-muted);">
+          Share read-only access without requiring an account or listing in the library.
+        </p>
+        <div :if={@share_links != []} class="collab-list" style="margin-bottom:0.65rem;">
+          <div :for={l <- @share_links} class="collab-row">
+            <div>
+              <div class="collab-name"><%= l.label || "Share link" %></div>
+              <div class="collab-email">
+                <%= if l.expires_at, do: "Expires #{format_timestamp(l.expires_at)}", else: "No expiration" %>
+              </div>
+            </div>
+            <button type="button" phx-click="revoke_share_link" phx-value-id={l.id} class="btn btn-sm">Revoke</button>
+          </div>
+        </div>
+        <div :if={@new_share_url} class="cli-box" style="margin-bottom:0.65rem;word-break:break-all;">
+          Link: <%= @new_share_url %>
+        </div>
+        <form phx-submit="create_share_link" class="collab-form">
+          <input type="text" name="label" placeholder="Label (e.g. Board review)" class="input" />
+          <div class="button-row">
+            <select name="expires_in_days" class="select">
+              <option value="7">Expires in 7 days</option>
+              <option value="30" selected>Expires in 30 days</option>
+              <option value="90">Expires in 90 days</option>
+              <option value="">Never expires</option>
+            </select>
+            <button type="submit" class="btn btn-primary btn-sm">Create link</button>
+          </div>
+        </form>
+        <div :if={@doc.visibility == "shared"} style="margin-top:0.85rem;">
+          <div style="font-size:0.76rem;color:var(--ink-muted);margin-bottom:0.3rem;">Iframe embed snippet</div>
+          <pre class="cli-box" style="margin:0;white-space:pre-wrap;word-break:break-all;">&lt;iframe src="<%= AlexandriaWeb.Endpoint.url() %>/embed/<%= @pub_id %>" width="100%" height="600" frameborder="0"&gt;&lt;/iframe&gt;</pre>
+        </div>
+      </div>
+
+      <div :if={@can_manage} class="side-card">
+        <h2 class="side-title">Organization &amp; Webhooks</h2>
+        <form phx-submit="update_meta" class="collab-form">
+          <label style="font-size:0.8rem;color:var(--ink-muted);">Folder / collection</label>
+          <input type="text" name="folder" value={@doc.folder || ""} placeholder="e.g. Architecture RFCs" class="input" />
+          <label style="font-size:0.8rem;color:var(--ink-muted);margin-top:0.35rem;">Webhook URL (comments, @agent, reviews)</label>
+          <input type="url" name="webhook_url" value={@doc.webhook_url || ""} placeholder="https://example.com/webhooks/alexandria" class="input" />
+          <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;margin-top:0.35rem;">
+            <input type="checkbox" name="is_template" value="true" checked={@doc.is_template} />
+            Mark as reusable template
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.4rem;">Save settings</button>
+        </form>
+      </div>
+
+      <div :if={@backlinks != []} class="side-card">
+        <h2 class="side-title">Backlinks (<%= length(@backlinks) %>)</h2>
+        <div class="version-list">
+          <a :for={bl <- @backlinks} href={~p"/documents/#{Documents.public_id(bl)}"} class="version-item">
+            <span><%= bl.title %></span>
+            <span class="mono" style="font-size:0.74rem;">v<%= bl.latest_version %></span>
+          </a>
+        </div>
       </div>
 
       <div class="side-card">
@@ -358,6 +576,15 @@ defmodule AlexandriaWeb.DocumentManageLive do
               Open in isolated sandbox origin
             </a>
           <% else %>
+            <a href={~p"/documents/#{@pub_id}/export/docx?version=#{@version.version}"}>
+              Download Word document (.docx)
+            </a>
+            <a href={~p"/documents/#{@pub_id}/print?version=#{@version.version}"} target="_blank" rel="noopener noreferrer">
+              Print / Save as PDF
+            </a>
+            <a href={~p"/documents/#{@pub_id}/present?version=#{@version.version}"}>
+              Presentation / Slide Mode
+            </a>
             <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?standalone=1&download=1"}>
               Download self-contained HTML (offline, images inlined)
             </a>

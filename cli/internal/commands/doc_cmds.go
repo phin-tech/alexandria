@@ -503,3 +503,156 @@ func newVisibilityCmd(state *appState) *cobra.Command {
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Output as JSON")
 	return cmd
 }
+
+func newDiffCmd(state *appState) *cobra.Command {
+	var fromVer int
+	var toVer int
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "diff <document-id>",
+		Short: "Show unified line diff between two document versions",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			raw, err := c.RawGet(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/versions/%d/diff?from=%d", args[0], toVer, fromVer))
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				_, _ = cmd.OutOrStdout().Write(raw)
+				_, _ = fmt.Fprintln(cmd.OutOrStdout())
+				return nil
+			}
+			var parsed struct {
+				UnifiedDiff string `json:"unified_diff"`
+			}
+			if err := json.Unmarshal(raw, &parsed); err != nil {
+				return err
+			}
+			_, _ = fmt.Fprint(cmd.OutOrStdout(), parsed.UnifiedDiff)
+			return nil
+		},
+	}
+	cmd.Flags().IntVar(&fromVer, "from", 1, "Older version number")
+	cmd.Flags().IntVar(&toVer, "to", 2, "Newer version number")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "Output full JSON diff payload")
+	return cmd
+}
+
+func newRestoreCmd(state *appState) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "restore <document-id> <version>",
+		Short: "Restore an older version as a new immutable version vN+1",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			raw, err := c.RawPost(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/versions/%s/restore", args[0], args[1]), nil)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", styleOK.Render("RESTORED"), strings.TrimSpace(string(raw)))
+			return nil
+		},
+	}
+	return cmd
+}
+
+func newForkCmd(state *appState) *cobra.Command {
+	var folder string
+	cmd := &cobra.Command{
+		Use:   "fork <document-id>",
+		Short: "Duplicate/fork a document or template into a new private document",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			payload := map[string]string{}
+			if folder != "" {
+				payload["folder"] = folder
+			}
+			body, _ := json.Marshal(payload)
+			raw, err := c.RawPost(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/fork", args[0]), body)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", styleOK.Render("FORKED"), strings.TrimSpace(string(raw)))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&folder, "folder", "", "Optional destination folder")
+	return cmd
+}
+
+func newShareCmd(state *appState) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "share <document-id> <list|create|revoke>",
+		Short: "Manage unlisted read-only capability share links",
+	}
+	listCmd := &cobra.Command{
+		Use:  "list <document-id>",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			raw, err := c.RawGet(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/share-links", args[0]))
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+			return nil
+		},
+	}
+	var label string
+	var days int
+	createCmd := &cobra.Command{
+		Use:  "create <document-id>",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			payload := map[string]any{"label": label}
+			if days > 0 {
+				payload["expires_in_days"] = days
+			}
+			body, _ := json.Marshal(payload)
+			raw, err := c.RawPost(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/share-links", args[0]), body)
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+			return nil
+		},
+	}
+	createCmd.Flags().StringVar(&label, "label", "", "Optional label for the share link")
+	createCmd.Flags().IntVar(&days, "expires-in-days", 30, "Expiry in days (0 = never)")
+	revokeCmd := &cobra.Command{
+		Use:  "revoke <document-id> <link-id>",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := state.newClient()
+			if err != nil {
+				return err
+			}
+			raw, err := c.RawDelete(cmd.Context(), fmt.Sprintf("/api/v1/documents/%s/share-links/%s", args[0], args[1]))
+			if err != nil {
+				return err
+			}
+			_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(raw))
+			return nil
+		},
+	}
+	cmd.AddCommand(listCmd, createCmd, revokeCmd)
+	return cmd
+}

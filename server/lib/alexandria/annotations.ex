@@ -8,7 +8,9 @@ defmodule Alexandria.Annotations do
 
   alias Alexandria.Accounts.User
   alias Alexandria.Documents
+  alias Alexandria.AI
   alias Alexandria.Documents.{Annotation, Document}
+  alias Alexandria.Notifications
   alias Alexandria.Repo
 
   def list(%Document{id: doc_id}, filters \\ %{}) do
@@ -127,6 +129,37 @@ defmodule Alexandria.Annotations do
         |> Annotation.create_changeset(params)
         |> Repo.insert()
         |> preload_parties()
+        |> tap(fn
+          {:ok, ann} ->
+            body = ann.body || ""
+            kind =
+              cond do
+                Notifications.agent_mention?(body) -> "agent_request"
+                not is_nil(ann.parent_id) -> "reply"
+                true -> "comment"
+              end
+
+            title =
+              case kind do
+                "agent_request" -> "@agent requested on \"#{doc.title}\""
+                "reply" -> "New reply on \"#{doc.title}\""
+                _ -> "New #{ann.kind} on \"#{doc.title}\""
+              end
+
+            Notifications.notify_document_event(
+              doc,
+              user,
+              kind,
+              title,
+              body,
+              href: "/documents/#{Documents.public_id(doc)}"
+            )
+
+            AI.maybe_dispatch_agent_reply(doc, user, ann)
+
+          _ ->
+            :ok
+        end)
       end
     end
   end
@@ -167,6 +200,20 @@ defmodule Alexandria.Annotations do
         |> Annotation.review_changeset(params)
         |> Repo.update()
         |> preload_parties()
+        |> tap(fn
+          {:ok, ann} ->
+            Notifications.notify_document_event(
+              doc,
+              reviewer,
+              "review",
+              "#{String.capitalize(ann.status)} #{ann.kind} on \"#{doc.title}\"",
+              ann.reviewer_note || ann.body,
+              href: "/documents/#{Documents.public_id(doc)}"
+            )
+
+          _ ->
+            :ok
+        end)
     end
   end
 

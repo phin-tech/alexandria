@@ -20,6 +20,10 @@ defmodule Alexandria.Documents.Document do
     field :visibility, :string, default: "private"
     field :review_mode, :string, default: "direct"
     field :tags, {:array, :string}, default: []
+    field :folder, :string
+    field :is_template, :boolean, default: false
+    field :webhook_url, :string
+    field :forked_from_id, :binary_id
     field :latest_version, :integer, default: 0
     field :status, :string, default: "published"
 
@@ -42,6 +46,10 @@ defmodule Alexandria.Documents.Document do
       :summary,
       :visibility,
       :tags,
+      :folder,
+      :is_template,
+      :webhook_url,
+      :forked_from_id,
       :latest_version,
       :status
     ])
@@ -72,6 +80,42 @@ defmodule Alexandria.Documents.Document do
     |> cast(attrs, [:status])
     |> validate_required([:status])
     |> validate_inclusion(:status, @valid_statuses)
+  end
+
+  def metadata_changeset(document, attrs) do
+    document
+    |> cast(attrs, [:folder, :is_template, :webhook_url])
+    |> update_change(:folder, fn
+      nil -> nil
+      f ->
+        case String.trim(f) do
+          "" -> nil
+          t -> String.slice(t, 0, 80)
+        end
+    end)
+    |> update_change(:webhook_url, fn
+      nil -> nil
+      u ->
+        case String.trim(u) do
+          "" -> nil
+          t -> t
+        end
+    end)
+    |> validate_webhook_url()
+  end
+
+  defp validate_webhook_url(changeset) do
+    case get_change(changeset, :webhook_url) do
+      nil ->
+        changeset
+
+      url ->
+        if Alexandria.Notifications.valid_webhook_url?(url) do
+          changeset
+        else
+          add_error(changeset, :webhook_url, "must be an https:// URL (or http://localhost in dev)")
+        end
+    end
   end
 
   defp validate_slug(changeset) do

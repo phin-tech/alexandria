@@ -11,6 +11,7 @@
   import Callout from './Callout.svelte';
   import Definition from './Definition.svelte';
   import Quote from './Quote.svelte';
+  import MathBlock from './MathBlock.svelte';
   import Section from './Section.svelte';
 
   let {
@@ -57,6 +58,8 @@
     <Definition {block} />
   {:else if block.type === 'quote'}
     <Quote {block} />
+  {:else if block.type === 'math'}
+    <MathBlock {block} />
   {/if}
 {/snippet}
 

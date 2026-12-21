@@ -8,7 +8,7 @@ defmodule Alexandria.Documents do
 
   alias Alexandria.Accounts
   alias Alexandria.Accounts.User
-  alias Alexandria.Documents.{Document, DocumentAsset, DocumentCollaborator, DocumentVersion}
+  alias Alexandria.Documents.{Document, DocumentAsset, DocumentCollaborator, DocumentVersion, Invite, ShareLink}
   alias Alexandria.Repo
   alias Alexandria.Storage
 
@@ -288,6 +288,8 @@ defmodule Alexandria.Documents do
     |> apply_visibility_filter(filters["visibility"] || filters[:visibility])
     |> apply_status_filter(filters["status"] || filters[:status])
     |> apply_tag_filter(filters["tag"] || filters[:tag])
+    |> apply_folder_filter(filters["folder"] || filters[:folder])
+    |> apply_template_filter(filters["templates"] || filters[:templates])
     |> apply_search_filter(filters["q"] || filters[:q])
     |> order_by([d], desc: d.updated_at)
     |> Repo.all()
@@ -337,6 +339,310 @@ defmodule Alexandria.Documents do
     |> Enum.uniq()
     |> Enum.sort()
   end
+
+  def list_folders(user_or_nil) do
+    user_or_nil
+    |> list_accessible()
+    |> Enum.map(& &1.folder)
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  def update_metadata(%Document{} = doc, attrs) when is_map(attrs) do
+    doc
+    |> Document.metadata_changeset(attrs)
+    |> Repo.update()
+  end
+
+  # ---------------------------------------------------------------------------
+  # Unlisted Capability Share Links
+  # ---------------------------------------------------------------------------
+
+  def create_share_link(%User{} = actor, %Document{} = doc, attrs \\ %{}) do
+    if not can_manage?(actor, doc) do
+      {:error, :forbidden}
+    else
+      raw_token = "axsl_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
+      token_hash = hash_token(raw_token)
+      label = attrs["label"] || attrs[:label]
+      expires_in_days = parse_optional_days(attrs["expires_in_days"] || attrs[:expires_in_days])
+      now = DateTime.utc_now()
+
+      expires_at =
+        if is_integer(expires_in_days) and expires_in_days > 0 do
+          DateTime.add(now, expires_in_days * 86_400, :second)
+        else
+          nil
+        end
+
+      cs =
+        ShareLink.changeset(%ShareLink{}, %{
+          document_id: doc.id,
+          created_by_id: actor.id,
+          token_hash: token_hash,
+          label: if(is_binary(label) and String.trim(label) != "", do: String.trim(label), else: nil),
+          expires_at: expires_at,
+          inserted_at: now
+        })
+
+      case Repo.insert(cs) do
+        {:ok, link} -> {:ok, link, raw_token}
+        err -> err
+      end
+    end
+  end
+
+  def list_share_links(%Document{id: doc_id}) do
+    from(l in ShareLink,
+      where: l.document_id == ^doc_id and is_nil(l.revoked_at),
+      order_by: [desc: l.inserted_at]
+    )
+    |> Repo.all()
+  end
+
+  def revoke_share_link(%User{} = actor, %Document{} = doc, link_id) when is_binary(link_id) do
+    if not can_manage?(actor, doc) do
+      {:error, :forbidden}
+    else
+      case Ecto.UUID.cast(link_id) do
+        {:ok, uuid} ->
+          from(l in ShareLink, where: l.id == ^uuid and l.document_id == ^doc.id)
+          |> Repo.update_all(set: [revoked_at: DateTime.utc_now()])
+
+          :ok
+
+        :error ->
+          {:error, :invalid_id}
+      end
+    end
+  end
+
+  def verify_share_token(raw_token) when is_binary(raw_token) and raw_token != "" do
+    token_hash = hash_token(raw_token)
+
+    case from(l in ShareLink, where: l.token_hash == ^token_hash, preload: [:document]) |> Repo.one() do
+      %ShareLink{document: %Document{} = doc} = link ->
+        if ShareLink.active?(link) do
+          {:ok, doc, link}
+        else
+          {:error, :expired_or_revoked}
+        end
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  def verify_share_token(_), do: {:error, :not_found}
+
+  # ---------------------------------------------------------------------------
+  # Pending Email Invites (before account exists)
+  # ---------------------------------------------------------------------------
+
+  def create_invite(%User{} = actor, %Document{} = doc, attrs) when is_map(attrs) do
+    if not can_manage?(actor, doc) do
+      {:error, :forbidden}
+    else
+      email = (attrs["email"] || attrs[:email] || "") |> to_string() |> String.trim() |> String.downcase()
+      role = (attrs["role"] || attrs[:role] || "commenter") |> to_string() |> String.trim() |> String.downcase()
+
+      case Accounts.get_user_by_email(email) do
+        %User{} ->
+          # User already exists — upsert collaborator directly!
+          case upsert_collaborator(actor, doc, %{"email" => email, "role" => role}) do
+            {:ok, collab} -> {:ok, :collaborator, collab}
+            err -> err
+          end
+
+        nil ->
+          raw_token = "axiv_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
+          now = DateTime.utc_now()
+          expires_at = DateTime.add(now, 30 * 86_400, :second)
+
+          cs =
+            Invite.changeset(%Invite{}, %{
+              document_id: doc.id,
+              invited_by_id: actor.id,
+              email: email,
+              role: role,
+              token_hash: hash_token(raw_token),
+              expires_at: expires_at,
+              inserted_at: now
+            })
+
+          case Repo.insert(cs) do
+            {:ok, invite} -> {:ok, :invite, invite, raw_token}
+            err -> err
+          end
+      end
+    end
+  end
+
+  def list_invites(%Document{id: doc_id}) do
+    from(i in Invite,
+      where: i.document_id == ^doc_id and is_nil(i.accepted_at),
+      order_by: [desc: i.inserted_at]
+    )
+    |> Repo.all()
+  end
+
+  def revoke_invite(%User{} = actor, %Document{} = doc, invite_id) when is_binary(invite_id) do
+    if not can_manage?(actor, doc) do
+      {:error, :forbidden}
+    else
+      case Ecto.UUID.cast(invite_id) do
+        {:ok, uuid} ->
+          from(i in Invite, where: i.id == ^uuid and i.document_id == ^doc.id)
+          |> Repo.delete_all()
+
+          :ok
+
+        :error ->
+          {:error, :invalid_id}
+      end
+    end
+  end
+
+  def redeem_invite_token(%User{} = user, raw_token) when is_binary(raw_token) and raw_token != "" do
+    token_hash = hash_token(raw_token)
+
+    case from(i in Invite, where: i.token_hash == ^token_hash, preload: [:document]) |> Repo.one() do
+      %Invite{document: %Document{} = doc} = invite ->
+        if Invite.pending?(invite) do
+          now = DateTime.utc_now()
+
+          Repo.transaction(fn ->
+            %DocumentCollaborator{}
+            |> DocumentCollaborator.changeset(%{
+              document_id: doc.id,
+              user_id: user.id,
+              role: invite.role,
+              invited_by_id: invite.invited_by_id
+            })
+            |> Repo.insert!(
+              on_conflict: {:replace, [:role, :updated_at]},
+              conflict_target: [:document_id, :user_id]
+            )
+
+            invite
+            |> Ecto.Changeset.change(%{accepted_by_id: user.id, accepted_at: now})
+            |> Repo.update!()
+
+            doc
+          end)
+        else
+          {:error, :expired}
+        end
+
+      _ ->
+        {:error, :not_found}
+    end
+  end
+
+  def redeem_invite_token(_, _), do: {:error, :not_found}
+
+  def redeem_invites_for_user(%User{id: uid, email: email}) when is_binary(email) do
+    norm = String.downcase(String.trim(email))
+    now = DateTime.utc_now()
+
+    pending =
+      from(i in Invite, where: i.email == ^norm and is_nil(i.accepted_at))
+      |> Repo.all()
+      |> Enum.filter(&Invite.pending?/1)
+
+    Enum.each(pending, fn invite ->
+      %DocumentCollaborator{}
+      |> DocumentCollaborator.changeset(%{
+        document_id: invite.document_id,
+        user_id: uid,
+        role: invite.role,
+        invited_by_id: invite.invited_by_id
+      })
+      |> Repo.insert(
+        on_conflict: :nothing,
+        conflict_target: [:document_id, :user_id]
+      )
+
+      invite
+      |> Ecto.Changeset.change(%{accepted_by_id: uid, accepted_at: now})
+      |> Repo.update()
+    end)
+
+    length(pending)
+  end
+
+  def redeem_invites_for_user(_), do: 0
+
+  # ---------------------------------------------------------------------------
+  # Cross-Document Backlinks & Source Helpers
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Finds accessible documents whose latest version references `target_doc`'s
+  slug or ID (via `/documents/<slug>`, `[[slug]]`, or raw URL).
+  """
+  def find_backlinks(user_or_nil, %Document{} = target_doc) do
+    slug = target_doc.slug
+    patterns =
+      ["/documents/#{target_doc.id}"] ++
+        if(is_binary(slug) and slug != "", do: ["/documents/#{slug}", "[[#{slug}]]"], else: [])
+
+    docs =
+      user_or_nil
+      |> list_accessible(%{"status" => "all"})
+      |> Enum.reject(&(&1.id == target_doc.id))
+
+    doc_ids = Enum.map(docs, & &1.id)
+
+    if doc_ids == [] do
+      []
+    else
+      version_texts =
+        from(v in DocumentVersion,
+          join: d in Document,
+          on: v.document_id == d.id and v.version == d.latest_version,
+          where: d.id in ^doc_ids and not is_nil(v.search_text),
+          select: {d.id, v.search_text}
+        )
+        |> Repo.all()
+        |> Map.new()
+
+      Enum.filter(docs, fn d ->
+        text = Map.get(version_texts, d.id, "")
+        text != "" and Enum.any?(patterns, &String.contains?(text, &1))
+      end)
+    end
+  end
+
+  @doc """
+  Reads the canonical source text (`xml`, `markdown`, or `html`) for a version.
+  """
+  def read_version_source(%Document{kind: kind}, %DocumentVersion{} = v) do
+    key =
+      case kind do
+        "html" -> v.rendered_key
+        "markdown" -> v.markdown_key || v.xml_key
+        _ -> v.xml_key || v.markdown_key
+      end
+
+    if is_binary(key), do: read_artifact(key), else: {:error, :not_found}
+  end
+
+  defp hash_token(raw), do: :crypto.hash(:sha256, raw) |> Base.encode16(case: :lower)
+
+  defp parse_optional_days(nil), do: nil
+  defp parse_optional_days(""), do: nil
+  defp parse_optional_days(n) when is_integer(n), do: n
+
+  defp parse_optional_days(s) when is_binary(s) do
+    case Integer.parse(String.trim(s)) do
+      {n, ""} when n > 0 -> min(n, 365)
+      _ -> nil
+    end
+  end
+
+  defp parse_optional_days(_), do: nil
 
   def get_document(id_or_slug) when is_binary(id_or_slug) do
     if byte_size(id_or_slug) == 36 do
@@ -452,14 +758,35 @@ defmodule Alexandria.Documents do
 
   defp apply_tag_filter(query, _), do: query
 
+  defp apply_folder_filter(query, folder) when is_binary(folder) and folder != "" do
+    trimmed = String.trim(folder)
+    from d in query, where: d.folder == ^trimmed
+  end
+
+  defp apply_folder_filter(query, _), do: query
+
+  defp apply_template_filter(query, "only"), do: from(d in query, where: d.is_template == true)
+  defp apply_template_filter(query, "true"), do: from(d in query, where: d.is_template == true)
+  defp apply_template_filter(query, "exclude"), do: from(d in query, where: d.is_template == false)
+  defp apply_template_filter(query, _), do: query
+
   defp apply_search_filter(query, q) when is_binary(q) and q != "" do
     pattern = "%" <> escape_like(String.trim(q)) <> "%"
+
+    matching_version_doc_ids =
+      from v in DocumentVersion,
+        join: doc in Document,
+        on: v.document_id == doc.id and v.version == doc.latest_version,
+        where: ilike(v.search_text, ^pattern),
+        select: v.document_id
 
     from d in query,
       where:
         ilike(d.title, ^pattern) or
           ilike(d.subtitle, ^pattern) or
-          ilike(d.summary, ^pattern)
+          ilike(d.summary, ^pattern) or
+          ilike(d.folder, ^pattern) or
+          d.id in subquery(matching_version_doc_ids)
   end
 
   defp apply_search_filter(query, _), do: query

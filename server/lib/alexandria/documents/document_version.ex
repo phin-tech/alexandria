@@ -24,6 +24,7 @@ defmodule Alexandria.Documents.DocumentVersion do
     field :rendered_key, :string
     field :provenance, :map, default: %{}
     field :context, {:array, :map}, default: []
+    field :search_text, :string
     belongs_to :created_by, Alexandria.Accounts.User
 
     has_many :assets, Alexandria.Documents.DocumentAsset, foreign_key: :version_id
@@ -53,6 +54,7 @@ defmodule Alexandria.Documents.DocumentVersion do
       :rendered_key,
       :provenance,
       :context,
+      :search_text,
       :created_by_id,
       :inserted_at
     ])

@@ -334,6 +334,19 @@ defmodule Alexandria.XML.Normalizer do
      }, state}
   end
 
+  defp normalize_block({:element, "math", attrs, children, _}, state) do
+    attr_map = Map.new(attrs)
+    {id, state} = ensure_id(attr_map, "math", state)
+
+    {%{
+       "type" => "math",
+       "id" => id,
+       "content" => String.trim(raw_text(children)),
+       "caption" => blank_to_nil(Map.get(attr_map, "caption")),
+       "display" => Map.get(attr_map, "display", "block")
+     }, state}
+  end
+
   defp normalize_reference({:element, "reference", attrs, children, _}) do
     %{
       "id" => Map.new(attrs)["id"],
@@ -373,6 +386,10 @@ defmodule Alexandria.XML.Normalizer do
 
   defp normalize_inline_node({:element, "inline-code", _, children, _}) do
     %{"type" => "code", "text" => raw_text(children)}
+  end
+
+  defp normalize_inline_node({:element, "inline-math", _, children, _}) do
+    %{"type" => "math", "text" => raw_text(children)}
   end
 
   defp normalize_inline_node({:element, "link", attrs, children, _}) do
@@ -446,7 +463,7 @@ defmodule Alexandria.XML.Normalizer do
   end
 
   defp block_element?({:element, name, _, _, _}) do
-    name in ~w(paragraph list comparison code figure table chart callout definition quote section)
+    name in ~w(paragraph list comparison code figure table chart callout definition quote math section)
   end
 
   defp block_element?(_), do: false

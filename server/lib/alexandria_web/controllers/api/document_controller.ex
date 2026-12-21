@@ -2,7 +2,9 @@ defmodule AlexandriaWeb.API.DocumentController do
   use AlexandriaWeb, :controller
 
   alias Alexandria.Annotations
+  alias Alexandria.Diff
   alias Alexandria.Documents
+  alias Alexandria.Export.Docx
   alias Alexandria.Markdown
   alias Alexandria.Publishing
   alias Alexandria.Renderer
@@ -81,7 +83,8 @@ defmodule AlexandriaWeb.API.DocumentController do
         result =
           with {:ok, d} <- maybe_update_visibility(doc, params["visibility"]),
                {:ok, d} <- maybe_update_status(d, params["status"]),
-               {:ok, d} <- maybe_update_review_mode(d, params["review_mode"]) do
+               {:ok, d} <- maybe_update_review_mode(d, params["review_mode"]),
+               {:ok, d} <- maybe_update_folder_template_webhook(d, params) do
             {:ok, d}
           end
 
@@ -136,6 +139,233 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   defp maybe_update_review_mode(doc, nil), do: {:ok, doc}
   defp maybe_update_review_mode(doc, m), do: Documents.update_review_mode(doc, m)
+
+  def diff(conn, %{"id" => id, "version" => to_ver} = params) do
+    from_ver = params["from"] || "1"
+
+    case Documents.authorize_read(conn.assigns[:current_user], id) do
+      {:ok, doc} ->
+        with %{} = old_v <- Documents.get_version(doc, from_ver),
+             %{} = new_v <- Documents.get_version(doc, to_ver),
+             {:ok, old_src} <- Documents.read_version_source(doc, old_v),
+             {:ok, new_src} <- Documents.read_version_source(doc, new_v) do
+          d = Diff.diff_texts(old_src, new_src)
+
+          json(conn, %{
+            from_version: old_v.version,
+            to_version: new_v.version,
+            stats: d.stats,
+            identical: d.identical,
+            meta: Diff.diff_versions_meta(old_v, new_v),
+            unified_diff: Diff.to_unified(d, "v#{old_v.version}", "v#{new_v.version}"),
+            lines: d.lines
+          })
+        else
+          nil -> not_found(conn, "One or both versions not found")
+          {:error, reason} -> conn |> put_status(:internal_server_error) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+    end
+  end
+
+  def docx(conn, %{"id" => id, "version" => ver}) do
+    case Documents.authorize_read(conn.assigns[:current_user], id) do
+      {:ok, doc} ->
+        with %{} = version <- Documents.get_version(doc, ver),
+             {:ok, ast_json} <- Documents.read_artifact(version.ast_key),
+             {:ok, ast} <- Jason.decode(ast_json),
+             {:ok, bytes} <- Docx.from_ast(ast) do
+          filename = "#{Documents.slugify(doc.slug || doc.title) || "document"}-v#{version.version}.docx"
+
+          conn
+          |> put_resp_header("content-disposition", ~s(attachment; filename="#{filename}"))
+          |> put_resp_content_type("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+          |> send_resp(:ok, bytes)
+        else
+          nil -> not_found(conn, "Version not found")
+          {:error, reason} -> conn |> put_status(:internal_server_error) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+    end
+  end
+
+  def backlinks(conn, %{"id" => id}) do
+    user = conn.assigns[:current_user]
+
+    case Documents.authorize_read(user, id) do
+      {:ok, doc} ->
+        links = Documents.find_backlinks(user, doc)
+        json(conn, %{backlinks: Enum.map(links, &Presenters.document/1)})
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+    end
+  end
+
+  def restore_version(conn, %{"id" => id, "version" => ver}) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_role(user, id, :edit) do
+      {:ok, doc, role} ->
+        case Publishing.restore_version(user, doc, ver) do
+          {:ok, %{document: updated, version: new_v, manifest: manifest}} ->
+            conn
+            |> put_status(:created)
+            |> json(%{
+              document: Presenters.document(updated, role),
+              version: Presenters.version(new_v),
+              manifest: manifest
+            })
+
+          {:error, :not_found} -> not_found(conn, "Version not found")
+          {:error, :forbidden} -> forbidden(conn)
+          {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+      {:error, :unauthorized} -> unauthorized(conn)
+    end
+  end
+
+  def fork(conn, %{"id" => id} = params) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_read(user, id) do
+      {:ok, doc} ->
+        case Publishing.duplicate_document(user, doc, %{"folder" => params["folder"]}) do
+          {:ok, %{document: new_doc, version: v, manifest: manifest}} ->
+            conn
+            |> put_status(:created)
+            |> json(%{
+              document: Presenters.document(new_doc, :author),
+              version: Presenters.version(v),
+              manifest: manifest
+            })
+
+          {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+    end
+  end
+
+  def list_share_links(conn, %{"id" => id}) do
+    case Documents.authorize_role(conn.assigns.current_user, id, :manage) do
+      {:ok, doc, _role} ->
+        links =
+          Documents.list_share_links(doc)
+          |> Enum.map(fn l ->
+            %{
+              id: l.id,
+              label: l.label,
+              expires_at: l.expires_at && DateTime.to_iso8601(l.expires_at),
+              inserted_at: l.inserted_at && DateTime.to_iso8601(l.inserted_at)
+            }
+          end)
+
+        json(conn, %{share_links: links})
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+      {:error, :unauthorized} -> unauthorized(conn)
+    end
+  end
+
+  def create_share_link(conn, %{"id" => id} = params) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_role(user, id, :manage) do
+      {:ok, doc, _role} ->
+        case Documents.create_share_link(user, doc, params) do
+          {:ok, link, raw_token} ->
+            conn
+            |> put_status(:created)
+            |> json(%{
+              share_link: %{
+                id: link.id,
+                label: link.label,
+                url: AlexandriaWeb.Endpoint.url() <> "/s/" <> raw_token,
+                embed_url: AlexandriaWeb.Endpoint.url() <> "/embed/s/" <> raw_token,
+                token: raw_token,
+                expires_at: link.expires_at && DateTime.to_iso8601(link.expires_at)
+              }
+            })
+
+          {:error, cs} ->
+            conn |> put_status(:unprocessable_entity) |> json(%{error: "validation_failed", errors: Presenters.changeset_errors(cs)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+      {:error, :unauthorized} -> unauthorized(conn)
+    end
+  end
+
+  def revoke_share_link(conn, %{"id" => id, "link_id" => link_id}) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_role(user, id, :manage) do
+      {:ok, doc, _role} ->
+        case Documents.revoke_share_link(user, doc, link_id) do
+          :ok -> json(conn, %{revoked: true, id: link_id})
+          {:error, :forbidden} -> forbidden(conn)
+          {:error, reason} -> conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+      {:error, :unauthorized} -> unauthorized(conn)
+    end
+  end
+
+  defp maybe_update_folder_template_webhook(doc, params) do
+    attrs =
+      %{}
+      |> then(fn m -> if Map.has_key?(params, "folder"), do: Map.put(m, :folder, params["folder"]), else: m end)
+      |> then(fn m -> if Map.has_key?(params, "is_template"), do: Map.put(m, :is_template, params["is_template"]), else: m end)
+      |> then(fn m -> if Map.has_key?(params, "webhook_url"), do: Map.put(m, :webhook_url, params["webhook_url"]), else: m end)
+
+    if map_size(attrs) == 0, do: {:ok, doc}, else: Documents.update_metadata(doc, attrs)
+  end
+
+  def agent_suggest(conn, %{"id" => id} = params) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_role(user, id, :comment) do
+      {:ok, doc, _role} ->
+        case Alexandria.AI.suggest_edit(user, doc, %{
+               quote: params["quote"] || params["anchor_quote"] || "",
+               instruction: params["instruction"] || params["prompt"] || ""
+             }) do
+          {:ok, res} ->
+            json(conn, %{
+              suggestion: res.body,
+              model: res.model,
+              source: Atom.to_string(res.source)
+            })
+
+          {:error, :not_configured} ->
+            conn
+            |> put_status(:precondition_required)
+            |> json(%{error: "ai_not_configured", message: "Configure BYOK at /settings/ai or set AI_BASE_URL/AI_MODEL env vars."})
+
+          {:error, reason} ->
+            conn
+            |> put_status(:bad_gateway)
+            |> json(%{error: "ai_request_failed", message: inspect(reason)})
+        end
+
+      {:error, :not_found} -> not_found(conn, "Document not found")
+      {:error, :forbidden} -> forbidden(conn)
+      {:error, :unauthorized} -> unauthorized(conn)
+    end
+  end
 
   def list_versions(conn, %{"id" => id}) do
     with_readable_document(conn, id, fn doc ->

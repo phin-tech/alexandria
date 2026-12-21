@@ -112,7 +112,8 @@ export type Block =
   | Chart
   | Callout
   | Definition
-  | Quote;
+  | Quote
+  | MathBlock;
 
 export interface Section {
   type: 'section';
@@ -182,7 +183,7 @@ export interface Table {
   rows: Inline[][][];
 }
 
-export type ChartType = 'bar' | 'line';
+export type ChartType = 'bar' | 'line' | 'area' | 'pie' | 'scatter';
 
 export interface ChartPoint {
   label: string;
@@ -226,6 +227,14 @@ export interface Quote {
   id: string;
   paragraphs: Inline[][];
   attribution: string | null;
+}
+
+export interface MathBlock {
+  type: 'math';
+  id: string;
+  content: string;
+  caption?: string | null;
+  display?: 'block' | 'inline';
 }
 
 export interface AnnotationRecord {

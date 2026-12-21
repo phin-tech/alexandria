@@ -14,6 +14,10 @@ defmodule Alexandria.Accounts.User do
     field :oidc_subject, :string
     field :email_verified, :boolean, default: false
     field :is_admin, :boolean, default: false
+    field :ai_base_url, :string
+    field :ai_model, :string
+    field :ai_api_key_encrypted, :string, redact: true
+    field :ai_api_key_last4, :string
 
     has_many :api_tokens, Alexandria.Accounts.ApiToken
     has_many :documents, Alexandria.Documents.Document, foreign_key: :owner_id
@@ -51,6 +55,38 @@ defmodule Alexandria.Accounts.User do
     |> validate_required([:password])
     |> validate_length(:password, min: 8, max: 128)
     |> put_password_hash()
+  end
+
+  def ai_settings_changeset(user, attrs) do
+    user
+    |> cast(attrs, [:ai_base_url, :ai_model, :ai_api_key_encrypted, :ai_api_key_last4])
+    |> update_change(:ai_base_url, &trim_or_nil/1)
+    |> update_change(:ai_model, &trim_or_nil/1)
+    |> validate_ai_base_url()
+    |> validate_length(:ai_model, max: 160)
+  end
+
+  defp trim_or_nil(nil), do: nil
+
+  defp trim_or_nil(str) when is_binary(str) do
+    case String.trim(str) do
+      "" -> nil
+      t -> t
+    end
+  end
+
+  defp validate_ai_base_url(changeset) do
+    case get_change(changeset, :ai_base_url) do
+      nil ->
+        changeset
+
+      url ->
+        if Alexandria.AI.valid_base_url?(url) do
+          changeset
+        else
+          add_error(changeset, :ai_base_url, "must be an https:// URL (or http://localhost / http://127.0.0.1)")
+        end
+    end
   end
 
   def oidc_changeset(user, attrs) do

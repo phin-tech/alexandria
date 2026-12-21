@@ -32,11 +32,11 @@ defmodule Alexandria.XML.Validator do
   @datetime_regex ~r/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/
   @predefined_entities MapSet.new(~w(amp lt gt quot apos))
 
-  @block_names ~w(paragraph list comparison code figure table chart callout definition quote section)
-  @inline_names ~w(strong em inline-code link cite term)
+  @block_names ~w(paragraph list comparison code figure table chart callout definition quote math section)
+  @inline_names ~w(strong em inline-code inline-math link cite term)
   @status_values ~w(draft review published archived)
   @callout_kinds ~w(note tip warning caution important)
-  @chart_types ~w(bar line)
+  @chart_types ~w(bar line area pie scatter)
   @diagram_formats ~w(ascii mermaid dot)
   @align_values ~w(left center right)
   @boolean_values ~w(true false 1 0)
@@ -695,6 +695,15 @@ defmodule Alexandria.XML.Validator do
     errors ++ unexpected_children(rest, path, "quote")
   end
 
+  defp validate_block({:element, "math", attrs, children, line}, path) do
+    am = Map.new(attrs)
+
+    check_allowed_attrs(attrs, ~w(id caption display), path, line) ++
+      check_optional_id(am, path, line) ++
+      check_optional_enum(am, "display", ~w(block inline), path, line) ++
+      reject_element_children(children, path)
+  end
+
   defp validate_figure_children(elems, path, errors, seen) do
     Enum.reduce(elems, {errors, seen}, fn {:element, name, _, _, line} = el, {acc_e, acc_s} ->
       cond do
@@ -844,6 +853,11 @@ defmodule Alexandria.XML.Validator do
             acc ++ validate_inline_element(child, cpath)
 
           child_name == "inline-code" ->
+            acc ++
+              check_allowed_attrs(c_attrs, [], cpath, c_line) ++
+              reject_element_children(c_children, cpath)
+
+          child_name == "inline-math" ->
             acc ++
               check_allowed_attrs(c_attrs, [], cpath, c_line) ++
               reject_element_children(c_children, cpath)

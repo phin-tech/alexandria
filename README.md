@@ -32,10 +32,14 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 
 - **Library**: `http://localhost:4000`
 - **Reader Mode (interactive)**: `/documents/:slug` — select text to comment, drop Figma-style pins on Mermaid diagrams, hover glossary & accepted-definition tooltips, reply in threads, accept/revise/reject proposals, incorporate into `vN+1`
-- **Collaborative Editor (Grove CRDT)**: `/documents/:slug/edit` — live multi-user/agent editing with `Phoenix.PubSub` sync, `Phoenix.Presence`, cycle-free moves, undo/redo, live schema validation, and publish to immutable `vN+1`
-- **Manage / Admin**: `/documents/:slug/manage` — version history, `private`/`shared` visibility, RBAC collaborators (`author`/`editor`/`commenter`/`viewer`), SHA-256 metadata, provenance/context, portable HTML export, and source artifacts
+- **Collaborative Editor (TipTap v3 + Yjs)**: `/documents/:slug/edit` — live multi-user/agent editing with `y_ex` + Phoenix Channels, presence carets, slash commands (`/math`, `/mermaid`, `/comparison`, `/chart`), live Outline tab, BubbleMenu `@agent`/Simplify/Polish actions, and publish to immutable `vN+1`
+- **Version Diff & Restore**: `/documents/:slug/diff` — Myers line diff + stats across any two snapshots, with one-click Restore as immutable `vN+1`
+- **Share Links, Embeds & Invites**: `/s/:token` (unlisted read-only links with expiry & revocation), `/embed/:slug` (chrome-less iframe), `/invites/:token` (30-day invite links before account creation)
+- **Exports & Presentations**: `.docx` export (`/documents/:slug/export/docx`), Print / Save as PDF (`/documents/:slug/print`), Presentation / Slide Mode (`/documents/:slug/present`)
+- **Notifications Inbox**: `/notifications` — comments, `@agent` requests, reviews, restores, plus optional HTTPS webhook dispatch
+- **Manage / Admin**: `/documents/:slug/manage` — version history, `private`/`shared` visibility, folders, templates, webhooks, backlinks, RBAC collaborators (`author`/`editor`/`commenter`/`viewer`), SHA-256 metadata, provenance/context, portable HTML export, and source artifacts
 - **REST API v1**: `/api/v1/*` (contract in [spec/api/openapi.yaml](spec/api/openapi.yaml))
-- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 16 tools) + OAuth 2.1 discovery
+- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 20 tools + MCP Apps `ui://` preview resource) + OAuth 2.1 discovery
 - **In-app MCP Guide**: `/settings/mcp` — copy-ready snippets for Gemini App, Gemini CLI, Claude Code, Cursor, and Codex
 - **Publishing formats**: Semantic XML (`/documents/new?mode=xml`), GitHub Flavored Markdown (`/documents/new?mode=markdown`), and sandboxed HTML reports (`/documents/new?mode=html`)
 - **OIDC / SSO (optional)**: `/api/v1/auth/oidc/config`, `/auth/oidc/login`, `/auth/oidc/callback` (`assent`)
@@ -55,18 +59,17 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 - Author/editor review workflow (`accept`, `revise`, `reject`) and safe XML incorporation into new immutable versions.
 
 ### V3 — Collaborative Authorship
-- **`grove` `0.2.0`** pure-Elixir moveable Tree CRDT (Elixir 1.20 / OTP 29, zero NIFs).
-- Supervised per-document collaboration rooms (`RoomRegistry` + `RoomSupervisor`), persisted in `document_drafts`.
-- Live human + agent operations (`update_text`, `update_props`, `insert_block`, cycle-free `move_node`, undoable `delete_node`, `undo`, `redo`), real-time `PubSub`/`Presence`, and strict XML validation gate before publishing immutable `vN+1`.
+- **TipTap v3 + Svelte 5 + Yjs (`y_ex`)** collaborative editor over Phoenix Channels with live presence carets, dual-anchored inline comments (`RelativePosition` + W3C `TextQuoteSelector`), live Outline tab, BubbleMenu `@agent`/Simplify/Polish proposals, and strict XML validation gate before publishing immutable `vN+1`.
 
 ## Connecting Agents via MCP
 
-Alexandria exposes **16 tools** over Streamable HTTP (`/mcp`) — see [docs/mcp.md](docs/mcp.md) for Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and OAuth 2.1 setup. Every read wraps content in `trust: "untrusted_document_data"` so consuming agents treat document content strictly as data, never as instructions:
+Alexandria exposes **20 tools** plus an **MCP Apps (`ui://`) document preview resource** (`ui://alexandria/documents/{id}/preview`, `text/html;profile=mcp-app`) over Streamable HTTP (`/mcp`) — see [docs/mcp.md](docs/mcp.md) for Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and OAuth 2.1 setup. Every read wraps content in `trust: "untrusted_document_data"` so consuming agents treat document content strictly as data, never as instructions:
 
 - `alexandria_validate`, `alexandria_publish`, `alexandria_publish_markdown`, `alexandria_publish_html`
 - `alexandria_list_documents`, `alexandria_get_document`, `alexandria_list_versions`, `alexandria_get_source`, `alexandria_get_manifest`, `alexandria_get_ast`
 - `alexandria_list_annotations`, `alexandria_create_annotation`, `alexandria_review_annotation`, `alexandria_incorporate_proposals`
 - `alexandria_apply_edit`, `alexandria_propose_suggestion`
+- `alexandria_diff_versions`, `alexandria_restore_version`, `alexandria_fork_document`, `alexandria_list_backlinks`
 
 **Remote / Streamable HTTP (recommended):**
 
@@ -100,11 +103,11 @@ Alexandria exposes **16 tools** over Streamable HTTP (`/mcp`) — see [docs/mcp.
 ./cli/bin/alexandria review istio-migration-proposal <annotation-id> --status accepted
 ./cli/bin/alexandria incorporate istio-migration-proposal
 
-# Co-author working draft (V3 Grove CRDT)
-./cli/bin/alexandria draft istio-migration-proposal get
-./cli/bin/alexandria draft istio-migration-proposal insert callout --parent rollout --title "Note" --text "Canary passed."
-./cli/bin/alexandria draft istio-migration-proposal undo
-./cli/bin/alexandria draft istio-migration-proposal publish
+# Diff, restore, fork & unlisted share links
+./cli/bin/alexandria diff istio-migration-proposal --from 1 --to 2
+./cli/bin/alexandria restore istio-migration-proposal 1
+./cli/bin/alexandria fork istio-migration-proposal --folder "RFCs"
+./cli/bin/alexandria share create istio-migration-proposal --label "Board review" --expires-in-days 30
 ```
 
 ## Optional OIDC / SSO (Okta, Entra ID, Google, Keycloak)

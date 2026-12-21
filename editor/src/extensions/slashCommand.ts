@@ -182,6 +182,24 @@ const SLASH_ITEMS: SlashCommandItem[] = [
     },
   },
   {
+    id: 'math',
+    label: 'Math formula',
+    description: 'LaTeX equation block (zero-JS escaped render)',
+    icon: '∑',
+    keywords: ['math', 'latex', 'equation', 'formula'],
+    command: ({ editor, range }) => {
+      editor
+        .chain()
+        .focus()
+        .deleteRange(range)
+        .insertContent({
+          type: 'mathBlock',
+          attrs: { content: 'f(x) = \\frac{1}{\\sqrt{2\\pi\\sigma^2}} e^{-\\frac{(x-\\mu)^2}{2\\sigma^2}}', caption: '' },
+        })
+        .run();
+    },
+  },
+  {
     id: 'mermaid',
     label: 'Mermaid diagram',
     description: 'Live-rendered architecture diagram',

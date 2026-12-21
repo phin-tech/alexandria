@@ -80,6 +80,48 @@ func (c *Client) HasToken() bool {
 	return c.token != ""
 }
 
+// RawGet performs an authenticated GET request and returns the raw JSON body.
+func (c *Client) RawGet(ctx context.Context, path string) ([]byte, error) {
+	body, _, status, err := c.do(ctx, http.MethodGet, path, nil, "", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	return body, nil
+}
+
+// RawPost performs an authenticated POST request with optional JSON body.
+func (c *Client) RawPost(ctx context.Context, path string, payload []byte) ([]byte, error) {
+	var r io.Reader
+	ct := ""
+	if len(payload) > 0 {
+		r = bytes.NewReader(payload)
+		ct = "application/json"
+	}
+	body, _, status, err := c.do(ctx, http.MethodPost, path, r, ct, "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	return body, nil
+}
+
+// RawDelete performs an authenticated DELETE request.
+func (c *Client) RawDelete(ctx context.Context, path string) ([]byte, error) {
+	body, _, status, err := c.do(ctx, http.MethodDelete, path, nil, "", "application/json")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, parseAPIError(status, body)
+	}
+	return body, nil
+}
+
 // Health calls GET /api/v1/health.
 func (c *Client) Health(ctx context.Context) (*HealthResponse, error) {
 	body, _, status, err := c.do(ctx, http.MethodGet, "/api/v1/health", nil, "", "application/json")

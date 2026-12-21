@@ -24,6 +24,7 @@
     ComparisonPlainNode,
     ComparisonTechnicalNode,
     DefinitionNode,
+    MathBlockNode,
     MermaidFigureNode,
     createCodeBlockExtension,
     createUniqueIdExtension,
@@ -190,7 +191,41 @@
   let layoutRaf: number | null = null;
 
   // Derived thread grouping: settled definitions live in the Glossary, not the Comments rail
-  let railTab: 'comments' | 'glossary' = $state('comments');
+  let railTab: 'comments' | 'glossary' | 'outline' = $state('comments');
+  let outlineItems: { id: string; level: number; text: string; pos: number }[] = $state([]);
+
+  function refreshOutline() {
+    if (!editor) return;
+    const next: { id: string; level: number; text: string; pos: number }[] = [];
+    editor.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading' && node.textContent.trim()) {
+        next.push({
+          id: String(node.attrs.id ?? `h-${pos}`),
+          level: Number(node.attrs.level ?? 2),
+          text: node.textContent.trim(),
+          pos,
+        });
+      }
+    });
+    outlineItems = next;
+  }
+
+  function jumpToHeading(pos: number) {
+    if (!editor) return;
+    editor.commands.focus(pos + 1);
+    try {
+      const coords = editor.view.coordsAtPos(pos + 1);
+      window.scrollTo({ top: Math.max(0, window.scrollY + coords.top - 96), behavior: 'smooth' });
+    } catch {
+      // ignore scroll fallback
+    }
+  }
+
+  function startAgentRequestFromSelection(preset?: string) {
+    startCommentFromSelection();
+    composerKind = 'revision';
+    composerBody = preset ? `@agent ${preset}` : '@agent ';
+  }
 
   function isSettledDefinition(a: AnnotationRecord): boolean {
     return a.kind === 'definition' && (a.status === 'accepted' || a.status === 'revised');
@@ -847,6 +882,7 @@
       ComparisonTechnicalNode,
       MermaidFigureNode.configure({ pubId: config.pubId }),
       ChartNode,
+      MathBlockNode,
       AlexandriaTable.configure({ resizable: false }),
       AlexandriaTableRow,
       AlexandriaTableHeader,
@@ -1204,6 +1240,30 @@
         >
           💬 Comment
         </button>
+        <button
+          type="button"
+          class="ax-bubble-btn"
+          title="Ask @agent to edit or explain this selection"
+          onclick={() => startAgentRequestFromSelection('Revise this passage: ')}
+        >
+          @agent
+        </button>
+        <button
+          type="button"
+          class="ax-bubble-btn"
+          title="Ask @agent to simplify into plain English"
+          onclick={() => startAgentRequestFromSelection('Simplify this passage into plain English')}
+        >
+          Simplify
+        </button>
+        <button
+          type="button"
+          class="ax-bubble-btn"
+          title="Ask @agent to tighten and polish this selection"
+          onclick={() => startAgentRequestFromSelection('Tighten and polish this passage for clarity')}
+        >
+          Polish
+        </button>
       {/if}
     {/if}
   </div>
@@ -1290,10 +1350,39 @@
                 Glossary ({glossaryThreads.length})
               </button>
             {/if}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={railTab === 'outline'}
+              class={['ax-rail-tab', railTab === 'outline' && 'is-active']}
+              onclick={() => {
+                refreshOutline();
+                railTab = 'outline';
+              }}
+            >
+              Outline
+            </button>
           </div>
         </div>
 
-        {#if railTab === 'glossary'}
+        {#if railTab === 'outline'}
+          <nav class="ax-outline-list" aria-label="Document outline" style="display:flex;flex-direction:column;gap:0.25rem;padding:0.25rem 0;">
+            {#if outlineItems.length === 0}
+              <div class="ax-empty-rail">Add H2/H3 headings to build a live outline.</div>
+            {:else}
+              {#each outlineItems as item (item.id)}
+                <button
+                  type="button"
+                  class="ax-mini-btn"
+                  style={`text-align:left;justify-content:flex-start;padding-left:${item.level >= 3 ? '1.15' : '0.5'}rem;font-size:${item.level >= 3 ? '0.78' : '0.84'}rem;`}
+                  onclick={() => jumpToHeading(item.pos)}
+                >
+                  {item.text}
+                </button>
+              {/each}
+            {/if}
+          </nav>
+        {:else if railTab === 'glossary'}
           <div class="ax-glossary-list">
             {#each glossaryThreads as defItem (defItem.id)}
               <div class="ax-glossary-card">

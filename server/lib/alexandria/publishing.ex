@@ -11,6 +11,7 @@ defmodule Alexandria.Publishing do
   alias Alexandria.Documents
   alias Alexandria.Documents.{Annotation, Document, DocumentAsset, DocumentVersion}
   alias Alexandria.Markdown
+  alias Alexandria.Notifications
   alias Alexandria.Renderer
   alias Alexandria.Repo
   alias Alexandria.Storage
@@ -35,6 +36,100 @@ defmodule Alexandria.Publishing do
 
   def validate_xml(xml), do: Validator.validate(xml)
   def validate_markdown(markdown, opts \\ []), do: Markdown.validate(markdown, opts)
+
+  @doc """
+  Restores an older immutable version by republishing its source as a new
+  immutable version `vN+1` (preserving complete audit history).
+  """
+  def restore_version(%User{} = user, %Document{} = doc, target_version_num) do
+    if not Documents.can_edit?(user, doc) do
+      {:error, :forbidden}
+    else
+      case Documents.get_version(doc, target_version_num) do
+        nil ->
+          {:error, :not_found}
+
+        target_v ->
+          case Documents.read_version_source(doc, target_v) do
+            {:ok, source} ->
+              prov = %{"notes" => "Restored from v#{target_v.version}"}
+
+              attrs =
+                case doc.kind do
+                  "html" -> %{"kind" => "html", "html" => source, "title" => target_v.title, "provenance" => prov}
+                  "markdown" -> %{"kind" => "markdown", "markdown" => source, "title" => target_v.title, "provenance" => prov}
+                  _ -> %{"kind" => "xml", "xml" => source, "provenance" => prov}
+                end
+
+              case publish_version(user, doc, attrs) do
+                {:ok, %{document: updated_doc, version: new_v}} = ok ->
+                  Notifications.notify_document_event(
+                    updated_doc,
+                    user,
+                    "restored",
+                    "Restored v#{target_v.version} as v#{new_v.version}",
+                    nil,
+                    href: "/documents/#{Documents.public_id(updated_doc)}"
+                  )
+
+                  ok
+
+                err ->
+                  err
+              end
+
+            {:error, reason} ->
+              {:error, reason}
+          end
+      end
+    end
+  end
+
+  @doc """
+  Duplicates / forks (or instantiates a template from) `source_doc` into a
+  brand-new private document owned by `user`, recording `forked_from_id`.
+  """
+  def duplicate_document(%User{} = user, %Document{} = source_doc, opts \\ %{}) do
+    if not Documents.can_read?(user, source_doc) do
+      {:error, :forbidden}
+    else
+      case Documents.get_version(source_doc, "latest") do
+        nil ->
+          {:error, :not_found}
+
+        v ->
+          case Documents.read_version_source(source_doc, v) do
+            {:ok, source} ->
+              prov = %{"notes" => "Duplicated from #{Documents.public_id(source_doc)} v#{v.version}"}
+
+              attrs =
+                case source_doc.kind do
+                  "html" -> %{"kind" => "html", "html" => source, "visibility" => "private", "provenance" => prov}
+                  "markdown" -> %{"kind" => "markdown", "markdown" => source, "visibility" => "private", "provenance" => prov}
+                  _ -> %{"kind" => "xml", "xml" => source, "visibility" => "private", "provenance" => prov}
+                end
+
+              case publish_new(user, attrs) do
+                {:ok, %{document: new_doc} = result} ->
+                  folder = opts["folder"] || opts[:folder] || source_doc.folder
+
+                  updated =
+                    new_doc
+                    |> Ecto.Changeset.change(%{forked_from_id: source_doc.id, folder: folder})
+                    |> Repo.update!()
+
+                  {:ok, %{result | document: updated}}
+
+                err ->
+                  err
+              end
+
+            err ->
+              err
+          end
+      end
+    end
+  end
 
   @doc """
   Publishes a brand-new document (creates version 1).
@@ -893,6 +988,7 @@ defmodule Alexandria.Publishing do
         rendered_key: artifacts.rendered_key,
         provenance: provenance,
         context: context,
+        search_text: extract_search_text(ast),
         created_by_id: user.id,
         inserted_at: now
       })
@@ -1159,4 +1255,85 @@ defmodule Alexandria.Publishing do
   end
 
   defp sha256_hex(bin), do: :crypto.hash(:sha256, bin) |> Base.encode16(case: :lower)
+
+  defp extract_search_text(ast) when is_map(ast) do
+    chunks =
+      [
+        ast["title"],
+        ast["subtitle"],
+        flatten_search_inlines(ast["summary"]),
+        flatten_search_blocks(ast["sections"] || []),
+        Enum.map_join(ast["references"] || [], " ", fn r ->
+          "#{r["title"]} #{r["authors"]} #{r["url"]} #{r["note"]}"
+        end)
+      ]
+      |> Enum.filter(&(is_binary(&1) and &1 != ""))
+      |> Enum.join(" ")
+      |> String.replace(~r/\s+/, " ")
+      |> String.trim()
+
+    String.slice(chunks, 0, 200_000)
+  end
+
+  defp extract_search_text(_), do: ""
+
+  defp flatten_search_blocks(blocks) when is_list(blocks) do
+    Enum.map_join(blocks, " ", fn
+      %{"type" => "section", "heading" => h, "children" => c} ->
+        "#{h} #{flatten_search_blocks(c)}"
+
+      %{"type" => "paragraph", "children" => c} ->
+        flatten_search_inlines(c)
+
+      %{"type" => "list", "items" => items} ->
+        Enum.map_join(items, " ", &flatten_search_inlines/1)
+
+      %{"type" => "callout", "title" => t, "paragraphs" => ps} ->
+        "#{t} #{Enum.map_join(ps, " ", &flatten_search_inlines/1)}"
+
+      %{"type" => "comparison", "label" => l, "plain" => p, "technical" => t} ->
+        "#{l} #{flatten_search_inlines(p)} #{flatten_search_inlines(t)}"
+
+      %{"type" => "definition", "term" => t, "meaning" => m} ->
+        "#{t} #{flatten_search_inlines(m)}"
+
+      %{"type" => "quote", "paragraphs" => ps, "attribution" => a} ->
+        "#{Enum.map_join(ps, " ", &flatten_search_inlines/1)} #{a}"
+
+      %{"type" => "code", "content" => c, "filename" => f, "caption" => cap} ->
+        "#{f} #{cap} #{c}"
+
+      %{"type" => "math", "content" => c, "caption" => cap} ->
+        "#{cap} #{c}"
+
+      %{"type" => "table", "caption" => cap, "columns" => cols, "rows" => rows} ->
+        hdr = Enum.map_join(cols, " ", & &1["label"])
+        body = Enum.map_join(rows, " ", fn r -> Enum.map_join(r, " ", &flatten_search_inlines/1) end)
+        "#{cap} #{hdr} #{body}"
+
+      %{"type" => "figure", "alt" => alt, "caption" => cap, "diagram" => diag} ->
+        "#{alt} #{flatten_search_inlines(cap)} #{if is_map(diag), do: diag["content"], else: ""}"
+
+      %{"type" => "chart", "title" => t, "caption" => cap} ->
+        "#{t} #{cap}"
+
+      _ ->
+        ""
+    end)
+  end
+
+  defp flatten_search_inlines(list) when is_list(list) do
+    Enum.map_join(list, " ", fn
+      %{"type" => "text", "text" => t} -> t
+      %{"type" => "link", "text" => t, "href" => h} -> "#{t} #{h}"
+      %{"type" => "code", "text" => t} -> t
+      %{"type" => "math", "text" => t} -> t
+      %{"type" => "cite", "text" => t} -> t
+      %{"type" => "term", "text" => t} -> t
+      %{"children" => c} -> flatten_search_inlines(c)
+      _ -> ""
+    end)
+  end
+
+  defp flatten_search_inlines(_), do: ""
 end

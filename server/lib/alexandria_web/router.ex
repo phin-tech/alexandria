@@ -57,6 +57,9 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/rendered", DocumentController, :rendered
     get "/documents/:id/versions/:version/manifest", DocumentController, :manifest
     get "/documents/:id/versions/:version/ast", DocumentController, :ast
+    get "/documents/:id/versions/:version/diff", DocumentController, :diff
+    get "/documents/:id/versions/:version/docx", DocumentController, :docx
+    get "/documents/:id/backlinks", DocumentController, :backlinks
     get "/documents/:id/versions/:version/diagrams/:node_id", DocumentController, :diagram
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
     get "/documents/:id/assets/:name", DocumentController, :doc_asset
@@ -76,6 +79,7 @@ defmodule AlexandriaWeb.Router do
 
     post "/documents/:id/draft/publish_xml", DraftController, :publish_xml
     post "/documents/:id/uploads", DocumentController, :upload_asset
+    post "/documents/:id/agent-suggest", DocumentController, :agent_suggest
   end
 
   # Authenticated API v1 mutations & token management
@@ -88,6 +92,11 @@ defmodule AlexandriaWeb.Router do
     patch "/documents/:id", DocumentController, :update
     delete "/documents/:id", DocumentController, :delete
     post "/documents/:id/versions", DocumentController, :create_version
+    post "/documents/:id/versions/:version/restore", DocumentController, :restore_version
+    post "/documents/:id/fork", DocumentController, :fork
+    get "/documents/:id/share-links", DocumentController, :list_share_links
+    post "/documents/:id/share-links", DocumentController, :create_share_link
+    delete "/documents/:id/share-links/:link_id", DocumentController, :revoke_share_link
     post "/documents/:id/collaborators", CollaboratorController, :create
     delete "/documents/:id/collaborators/:user_id", CollaboratorController, :delete
     post "/documents/:id/annotations", AnnotationController, :create
@@ -122,6 +131,19 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/v/:version/md", DocumentController, :markdown
   end
 
+  # Public share links, embeds, invites, slide mode, print/PDF & DOCX export
+  scope "/", AlexandriaWeb do
+    pipe_through :browser
+
+    get "/s/:token", ShareController, :show_shared
+    get "/embed/:id", ShareController, :embed
+    get "/embed/s/:token", ShareController, :embed_shared
+    get "/invites/:token", ShareController, :accept_invite
+    get "/documents/:id/present", ShareController, :present
+    get "/documents/:id/print", ShareController, :print_doc
+    get "/documents/:id/export/docx", ShareController, :export_docx
+  end
+
   # Browser session & OIDC routes
   scope "/", AlexandriaWeb do
     pipe_through :browser
@@ -136,7 +158,9 @@ defmodule AlexandriaWeb.Router do
 
     live_session :authenticated, on_mount: [{AlexandriaWeb.AuthHooks, :require_authenticated_user}] do
       live "/settings/tokens", TokensLive, :index
+      live "/settings/ai", AiSettingsLive, :index
       live "/settings/mcp", McpGuideLive, :index
+      live "/notifications", NotificationsLive, :index
       live "/documents/new", PublishLive, :new
     end
 
@@ -151,6 +175,7 @@ defmodule AlexandriaWeb.Router do
       live "/documents/:id", DocumentEditLive, :show
       live "/documents/:id/edit", DocumentEditLive, :edit
       live "/documents/:id/manage", DocumentManageLive, :manage
+      live "/documents/:id/diff", DocumentDiffLive, :diff
       live "/documents/:id/v/:version", DocumentLive, :version
       live "/documents/:id/v/:version/manage", DocumentManageLive, :version_manage
     end

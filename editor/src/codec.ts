@@ -403,6 +403,19 @@ function blockToPM(block: Block, headingLevel: number): JSONContent[] {
       ];
     }
 
+    case 'math': {
+      return [
+        {
+          type: 'mathBlock',
+          attrs: {
+            id: block.id,
+            content: block.content ?? '',
+            caption: block.caption ?? null,
+          },
+        },
+      ];
+    }
+
     case 'quote': {
       const paras = (block.paragraphs ?? []).map((p) => paragraphContent(p));
       return [
@@ -778,7 +791,9 @@ function serializeBlock(node: JSONContent, ids: IdAllocator, indent: string): st
 
     case 'chart': {
       const id = ids.claim(attrs.id as string | undefined, 'chart');
-      const chartType = attrs.chartType === 'line' ? 'line' : 'bar';
+      const allowedTypes = ['bar', 'line', 'area', 'pie', 'scatter'];
+      const rawType = String(attrs.chartType ?? 'bar');
+      const chartType = allowedTypes.includes(rawType) ? rawType : 'bar';
       const unitAttr =
         typeof attrs.unit === 'string' && attrs.unit.trim()
           ? ` unit="${escapeXmlAttr(attrs.unit.trim())}"`
@@ -848,6 +863,15 @@ function serializeBlock(node: JSONContent, ids: IdAllocator, indent: string): st
         `${indent}  <meaning>${meaningXml}</meaning>\n` +
         `${indent}</definition>`
       );
+    }
+
+    case 'mathBlock': {
+      const id = ids.claim(attrs.id as string | undefined, 'math');
+      const capAttr =
+        typeof attrs.caption === 'string' && attrs.caption.trim()
+          ? ` caption="${escapeXmlAttr(attrs.caption.trim())}"`
+          : '';
+      return `${indent}<math id="${escapeXmlAttr(id)}"${capAttr}>${escapeXml(String(attrs.content ?? ''))}</math>`;
     }
 
     case 'blockquote': {

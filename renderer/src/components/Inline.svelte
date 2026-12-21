@@ -69,6 +69,8 @@
     <del><Inline nodes={node.children} /></del>
   {:else if node.type === 'code'}
     <code class="inline-code">{node.text}</code>
+  {:else if node.type === 'math'}
+    <span class="inline-math" role="math" aria-label={node.text}>{node.text}</span>
   {:else if node.type === 'link'}
     {#if sanitizeHref(node.href) !== null}
       <a href={sanitizeHref(node.href)} title={node.title ?? undefined} rel="noopener noreferrer">{node.text}</a>

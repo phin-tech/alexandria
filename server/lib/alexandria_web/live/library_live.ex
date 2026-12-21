@@ -7,6 +7,7 @@ defmodule AlexandriaWeb.LibraryLive do
   def mount(_params, _session, socket) do
     user = socket.assigns[:current_user]
     tags = Documents.list_all_tags(user)
+    folders = Documents.list_folders(user)
 
     {:ok,
      socket
@@ -15,7 +16,10 @@ defmodule AlexandriaWeb.LibraryLive do
      |> assign(:visibility, "")
      |> assign(:status, "active")
      |> assign(:tag, "")
+     |> assign(:folder, "")
+     |> assign(:templates, "")
      |> assign(:available_tags, tags)
+     |> assign(:available_folders, folders)
      |> assign(:documents, Documents.list_accessible(user, %{"status" => "active"}))}
   end
 
@@ -26,8 +30,18 @@ defmodule AlexandriaWeb.LibraryLive do
     visibility = Map.get(params, "visibility", "")
     status = Map.get(params, "status", "active")
     tag = Map.get(params, "tag", "")
+    folder = Map.get(params, "folder", "")
+    templates = Map.get(params, "templates", "")
 
-    docs = Documents.list_accessible(user, %{"q" => q, "visibility" => visibility, "status" => status, "tag" => tag})
+    docs =
+      Documents.list_accessible(user, %{
+        "q" => q,
+        "visibility" => visibility,
+        "status" => status,
+        "tag" => tag,
+        "folder" => folder,
+        "templates" => templates
+      })
 
     {:noreply,
      socket
@@ -35,6 +49,8 @@ defmodule AlexandriaWeb.LibraryLive do
      |> assign(:visibility, visibility)
      |> assign(:status, status)
      |> assign(:tag, tag)
+     |> assign(:folder, folder)
+     |> assign(:templates, templates)
      |> assign(:documents, docs)}
   end
 
@@ -63,10 +79,21 @@ defmodule AlexandriaWeb.LibraryLive do
         type="search"
         name="q"
         value={@q}
-        placeholder="Search titles, subtitles, summaries..."
+        placeholder="Search titles, summaries, folders, and full document text..."
         class="input filter-search"
         phx-debounce="200"
       />
+      <select name="folder" class="select filter-select" aria-label="Filter by folder">
+        <option value="" selected={@folder == ""}>All folders</option>
+        <%= for f <- @available_folders do %>
+          <option value={f} selected={@folder == f}>📁 <%= f %></option>
+        <% end %>
+      </select>
+      <select name="templates" class="select filter-select" aria-label="Filter templates">
+        <option value="" selected={@templates == ""}>All items</option>
+        <option value="only" selected={@templates == "only"}>Templates only</option>
+        <option value="exclude" selected={@templates == "exclude"}>Docs only</option>
+      </select>
       <select name="visibility" class="select filter-select" aria-label="Filter by visibility">
         <option value="" selected={@visibility == ""}>All visibility</option>
         <option value="shared" selected={@visibility == "shared"}>Shared</option>
@@ -107,6 +134,8 @@ defmodule AlexandriaWeb.LibraryLive do
                 <h2 class="doc-row-title"><%= doc.title %></h2>
                 <span :if={doc.kind == "html"} class="kind-badge-html">HTML</span>
                 <span :if={doc.kind == "markdown"} class="kind-badge-md">MD</span>
+                <span :if={doc.is_template} class="tag" style="background:rgba(124,58,237,0.12);color:#6d28d9;">Template</span>
+                <span :if={doc.folder && doc.folder != ""} class="tag">📁 <%= doc.folder %></span>
                 <span :if={doc.tags != []} class="doc-row-tags">
                   <%= for tag <- doc.tags do %>
                     <span class="tag"><%= tag %></span>

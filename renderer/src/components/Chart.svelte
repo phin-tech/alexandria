@@ -39,6 +39,25 @@
     return nice * pow10;
   }
 
+  function pieSlicePath(cx: number, cy: number, r: number, startAngle: number, endAngle: number): string {
+    const span = endAngle - startAngle;
+    if (span >= Math.PI * 1.999) {
+      // Full circle via two arcs
+      return [
+        `M ${cx} ${cy - r}`,
+        `A ${r} ${r} 0 1 1 ${cx} ${cy + r}`,
+        `A ${r} ${r} 0 1 1 ${cx} ${cy - r}`,
+        'Z',
+      ].join(' ');
+    }
+    const x1 = cx + r * Math.cos(startAngle);
+    const y1 = cy + r * Math.sin(startAngle);
+    const x2 = cx + r * Math.cos(endAngle);
+    const y2 = cy + r * Math.sin(endAngle);
+    const large = span > Math.PI ? 1 : 0;
+    return `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+  }
+
   const computed = $derived.by(() => {
     const categories: string[] = [];
     const seen = new Set<string>();
@@ -87,18 +106,18 @@
     const slotW = PLOT_W / categories.length;
     const maxLabelChars = Math.max(6, Math.floor(slotW / 7));
 
+    const isLineLike = block.chart_type === 'line' || block.chart_type === 'area' || block.chart_type === 'scatter';
+
     const categoryMeta = categories.map((label, idx) => ({
       label,
       displayLabel: truncateLabel(label, maxLabelChars),
-      x:
-        block.chart_type === 'line'
-          ? categories.length === 1
-            ? PAD_LEFT + PLOT_W / 2
-            : PAD_LEFT + (idx / (categories.length - 1)) * PLOT_W
-          : PAD_LEFT + idx * slotW + slotW / 2,
+      x: isLineLike
+        ? categories.length === 1
+          ? PAD_LEFT + PLOT_W / 2
+          : PAD_LEFT + (idx / (categories.length - 1)) * PLOT_W
+        : PAD_LEFT + idx * slotW + slotW / 2,
     }));
 
-    // Build lookup maps per series
     const seriesMaps = block.series.map((s) => {
       const map = new Map<string, number>();
       for (const pt of s.points) {
@@ -159,14 +178,14 @@
       seriesIdx: number;
       seriesName: string;
       polyline: string;
+      areaPath: string;
       points: { label: string; value: number; cx: number; cy: number }[];
     }[] = [];
 
-    if (block.chart_type === 'line') {
+    if (isLineLike) {
       const xInset = categories.length === 1 ? 0 : Math.min(28, slotW * 0.25);
       const usableW = Math.max(1, PLOT_W - xInset * 2);
 
-      // Keep x labels aligned with line points
       categories.forEach((_, idx) => {
         const entry = categoryMeta[idx];
         if (!entry) return;
@@ -189,12 +208,57 @@
             cy: valueToY(val),
           });
         });
+        let areaPath = '';
+        if (pts.length >= 2) {
+          const first = pts[0]!;
+          const last = pts[pts.length - 1]!;
+          areaPath = `M ${first.cx.toFixed(1)} ${zeroY.toFixed(1)} ` +
+            pts.map((p) => `L ${p.cx.toFixed(1)} ${p.cy.toFixed(1)}`).join(' ') +
+            ` L ${last.cx.toFixed(1)} ${zeroY.toFixed(1)} Z`;
+        }
         lines.push({
           seriesIdx: sIdx,
           seriesName: s.name,
           polyline: pts.map((p) => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' '),
+          areaPath,
           points: pts,
         });
+      });
+    }
+
+    const slices: {
+      idx: number;
+      label: string;
+      value: number;
+      pct: string;
+      path: string;
+      labelX: number;
+      labelY: number;
+    }[] = [];
+
+    if (block.chart_type === 'pie') {
+      const firstSeries = block.series[0]?.points ?? [];
+      const positive = firstSeries.filter((p) => Number.isFinite(p.value) && p.value > 0);
+      const total = positive.reduce((acc, p) => acc + p.value, 0) || 1;
+      const cx = WIDTH / 2 - 70;
+      const cy = HEIGHT / 2;
+      const r = Math.min(HEIGHT / 2 - 28, 118);
+      let angle = -Math.PI / 2;
+
+      positive.forEach((p, idx) => {
+        const share = p.value / total;
+        const nextAngle = angle + share * Math.PI * 2;
+        const mid = (angle + nextAngle) / 2;
+        slices.push({
+          idx,
+          label: p.label,
+          value: p.value,
+          pct: `${(share * 100).toFixed(1)}%`,
+          path: pieSlicePath(cx, cy, r, angle, nextAngle),
+          labelX: cx + (r * 0.62) * Math.cos(mid),
+          labelY: cy + (r * 0.62) * Math.sin(mid),
+        });
+        angle = nextAngle;
       });
     }
 
@@ -209,12 +273,20 @@
       return `${s.name} (${pairs})`;
     });
 
+    const tableRows = categories.map((cat) => ({
+      label: cat,
+      values: seriesMaps.map((s) => s.map.get(cat)),
+    }));
+
     return {
       ticks,
       zeroY,
       categoryMeta,
       bars,
       lines,
+      slices,
+      seriesMaps,
+      tableRows,
       showBarLabels,
       summaryDesc: block.caption ?? descParts.join('; '),
     };
@@ -240,94 +312,133 @@
       <title id={titleId}>{block.title ?? `${block.chart_type} chart`}</title>
       <desc id={descId}>{computed.summaryDesc}</desc>
 
-      {#if block.unit}
-        <text class="chart-unit-label" x={PAD_LEFT} y={16}>{block.unit}</text>
-      {/if}
-
-      {#each computed.ticks as tick}
-        <line
-          class="chart-gridline"
-          x1={PAD_LEFT}
-          y1={tick.y.toFixed(1)}
-          x2={WIDTH - PAD_RIGHT}
-          y2={tick.y.toFixed(1)}
-        />
-        <text
-          class="chart-tick-label"
-          x={PAD_LEFT - 10}
-          y={(tick.y + 4).toFixed(1)}
-          text-anchor="end"
-        >{tick.label}</text>
-      {/each}
-
-      <!-- Baseline & Y-axis -->
-      <line
-        class="chart-axis"
-        x1={PAD_LEFT}
-        y1={computed.zeroY.toFixed(1)}
-        x2={WIDTH - PAD_RIGHT}
-        y2={computed.zeroY.toFixed(1)}
-      />
-      <line
-        class="chart-axis"
-        x1={PAD_LEFT}
-        y1={PAD_TOP}
-        x2={PAD_LEFT}
-        y2={PAD_TOP + PLOT_H}
-      />
-
-      {#if block.chart_type === 'bar'}
-        {#each computed.bars as bar}
-          <rect
-            class="chart-bar chart-series-{bar.seriesIdx % 5}"
-            x={bar.x.toFixed(1)}
-            y={bar.y.toFixed(1)}
-            width={bar.width.toFixed(1)}
-            height={bar.height.toFixed(1)}
+      {#if block.chart_type === 'pie'}
+        {#each computed.slices as slice}
+          <path
+            class="chart-pie-slice chart-series-{slice.idx % 5}"
+            d={slice.path}
           >
-            <title>{bar.seriesName} — {bar.label}: {formatNumber(bar.value)}{unitSuffix}</title>
-          </rect>
-          {#if computed.showBarLabels}
-            <text
-              class="chart-value-label"
-              x={(bar.x + bar.width / 2).toFixed(1)}
-              y={bar.labelY.toFixed(1)}
-              text-anchor="middle"
-            >{formatNumber(bar.value)}</text>
-          {/if}
+            <title>{slice.label}: {formatNumber(slice.value)}{unitSuffix} ({slice.pct})</title>
+          </path>
+        {/each}
+        {#each computed.slices as slice, i}
+          <g class="chart-pie-legend-row" transform="translate({WIDTH / 2 + 88}, {58 + i * 24})">
+            <rect class="chart-series-{slice.idx % 5}" width="12" height="12" rx="2" />
+            <text class="chart-tick-label" x="18" y="10">{truncateLabel(slice.label, 18)} · {slice.pct}</text>
+          </g>
         {/each}
       {:else}
-        {#each computed.lines as line}
-          {#if line.points.length >= 2}
-            <polyline
-              class="chart-line chart-series-{line.seriesIdx % 5}"
-              points={line.polyline}
-            />
-          {/if}
-          {#each line.points as pt}
-            <circle
-              class="chart-point chart-series-{line.seriesIdx % 5}"
-              cx={pt.cx.toFixed(1)}
-              cy={pt.cy.toFixed(1)}
-              r="4.25"
+        {#if block.unit}
+          <text class="chart-unit-label" x={PAD_LEFT} y={16}>{block.unit}</text>
+        {/if}
+
+        {#each computed.ticks as tick}
+          <line
+            class="chart-gridline"
+            x1={PAD_LEFT}
+            y1={tick.y.toFixed(1)}
+            x2={WIDTH - PAD_RIGHT}
+            y2={tick.y.toFixed(1)}
+          />
+          <text
+            class="chart-tick-label"
+            x={PAD_LEFT - 10}
+            y={(tick.y + 4).toFixed(1)}
+            text-anchor="end"
+          >{tick.label}</text>
+        {/each}
+
+        <!-- Baseline & Y-axis -->
+        <line
+          class="chart-axis"
+          x1={PAD_LEFT}
+          y1={computed.zeroY.toFixed(1)}
+          x2={WIDTH - PAD_RIGHT}
+          y2={computed.zeroY.toFixed(1)}
+        />
+        <line
+          class="chart-axis"
+          x1={PAD_LEFT}
+          y1={PAD_TOP}
+          x2={PAD_LEFT}
+          y2={PAD_TOP + PLOT_H}
+        />
+
+        {#if block.chart_type === 'bar'}
+          {#each computed.bars as bar}
+            <rect
+              class="chart-bar chart-series-{bar.seriesIdx % 5}"
+              x={bar.x.toFixed(1)}
+              y={bar.y.toFixed(1)}
+              width={bar.width.toFixed(1)}
+              height={bar.height.toFixed(1)}
             >
-              <title>{line.seriesName} — {pt.label}: {formatNumber(pt.value)}{unitSuffix}</title>
-            </circle>
+              <title>{bar.seriesName} — {bar.label}: {formatNumber(bar.value)}{unitSuffix}</title>
+            </rect>
+            {#if computed.showBarLabels}
+              <text
+                class="chart-value-label"
+                x={(bar.x + bar.width / 2).toFixed(1)}
+                y={bar.labelY.toFixed(1)}
+                text-anchor="middle"
+              >{formatNumber(bar.value)}</text>
+            {/if}
           {/each}
+        {:else if block.chart_type === 'area'}
+          {#each computed.lines as line}
+            {#if line.areaPath}
+              <path class="chart-area chart-series-{line.seriesIdx % 5}" d={line.areaPath} />
+            {/if}
+            {#if line.points.length >= 2}
+              <polyline class="chart-line chart-series-{line.seriesIdx % 5}" points={line.polyline} />
+            {/if}
+            {#each line.points as pt}
+              <circle class="chart-point chart-series-{line.seriesIdx % 5}" cx={pt.cx.toFixed(1)} cy={pt.cy.toFixed(1)} r="4.25">
+                <title>{line.seriesName} — {pt.label}: {formatNumber(pt.value)}{unitSuffix}</title>
+              </circle>
+            {/each}
+          {/each}
+        {:else if block.chart_type === 'scatter'}
+          {#each computed.lines as line}
+            {#each line.points as pt}
+              <circle class="chart-point chart-scatter-dot chart-series-{line.seriesIdx % 5}" cx={pt.cx.toFixed(1)} cy={pt.cy.toFixed(1)} r="6">
+                <title>{line.seriesName} — {pt.label}: {formatNumber(pt.value)}{unitSuffix}</title>
+              </circle>
+            {/each}
+          {/each}
+        {:else}
+          {#each computed.lines as line}
+            {#if line.points.length >= 2}
+              <polyline
+                class="chart-line chart-series-{line.seriesIdx % 5}"
+                points={line.polyline}
+              />
+            {/if}
+            {#each line.points as pt}
+              <circle
+                class="chart-point chart-series-{line.seriesIdx % 5}"
+                cx={pt.cx.toFixed(1)}
+                cy={pt.cy.toFixed(1)}
+                r="4.25"
+              >
+                <title>{line.seriesName} — {pt.label}: {formatNumber(pt.value)}{unitSuffix}</title>
+              </circle>
+            {/each}
+          {/each}
+        {/if}
+
+        {#each computed.categoryMeta as cat}
+          <text
+            class="chart-tick-label"
+            x={cat.x.toFixed(1)}
+            y={PAD_TOP + PLOT_H + 22}
+            text-anchor="middle"
+          >{cat.displayLabel}</text>
         {/each}
       {/if}
-
-      {#each computed.categoryMeta as cat}
-        <text
-          class="chart-tick-label"
-          x={cat.x.toFixed(1)}
-          y={PAD_TOP + PLOT_H + 22}
-          text-anchor="middle"
-        >{cat.displayLabel}</text>
-      {/each}
     </svg>
 
-    {#if block.series.length > 0}
+    {#if block.chart_type !== 'pie' && block.series.length > 0}
       <div class="chart-legend" aria-label="Chart legend">
         {#each block.series as s, sIdx}
           <span class="chart-legend-item">
@@ -337,6 +448,32 @@
         {/each}
       </div>
     {/if}
+
+    <details class="chart-table-toggle">
+      <summary>View as table</summary>
+      <div class="table-scroll">
+        <table class="doc-table chart-data-table">
+          <thead>
+            <tr>
+              <th class="align-left">Label</th>
+              {#each computed.seriesMaps as s}
+                <th class="align-right">{s.name}{block.unit ? ` (${block.unit})` : ''}</th>
+              {/each}
+            </tr>
+          </thead>
+          <tbody>
+            {#each computed.tableRows as row}
+              <tr>
+                <td class="align-left">{row.label}</td>
+                {#each row.values as val}
+                  <td class="align-right">{val === undefined ? '—' : formatNumber(val)}</td>
+                {/each}
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </details>
   {:else}
     <p class="chart-empty">No numeric data available for this chart.</p>
   {/if}

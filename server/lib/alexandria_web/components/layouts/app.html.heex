@@ -8,7 +8,11 @@
       <nav class="topnav" aria-label="Primary">
         <a href={~p"/"} class="nav-link">Library</a>
         <%= if assigns[:current_user] do %>
+          <% unread = Alexandria.Notifications.unread_count(@current_user) %>
           <a href={~p"/documents/new"} class="nav-link">New doc</a>
+          <a href={~p"/notifications"} class="nav-link" title="Notifications">
+            Inbox<%= if unread > 0, do: " (#{unread})", else: "" %>
+          </a>
           <details class="account-menu">
             <summary class="account-menu-trigger">
               <span class="account-avatar" aria-hidden="true"><%= String.first(@current_user.name || @current_user.email || "U") |> String.upcase() %></span>
@@ -21,6 +25,7 @@
                 <div class="account-menu-email"><%= @current_user.email %></div>
               </div>
               <a href={~p"/settings/tokens"} class="account-menu-item" role="menuitem">API Tokens</a>
+              <a href={~p"/settings/ai"} class="account-menu-item" role="menuitem">AI &amp; Local Agents</a>
               <a href={~p"/settings/mcp"} class="account-menu-item" role="menuitem">MCP Guide</a>
               <a :if={@current_user.is_admin} href={~p"/admin/users"} class="account-menu-item" role="menuitem">Admin · Users</a>
               <div class="account-menu-sep" aria-hidden="true"></div>

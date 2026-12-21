@@ -978,6 +978,92 @@ export function createCodeBlockExtension() {
 }
 
 // ---------------------------------------------------------------------------
+// Math Block (<math id="..." caption="...">LaTeX</math>)
+// ---------------------------------------------------------------------------
+
+export const MathBlockNode = Node.create({
+  name: 'mathBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      id: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-node-id') ?? el.getAttribute('id'),
+        renderHTML: (attrs) => (attrs.id ? { 'data-node-id': attrs.id } : {}),
+      },
+      content: {
+        default: 'E = mc^2',
+        parseHTML: (el) => el.getAttribute('data-math-source') ?? el.textContent ?? '',
+        renderHTML: (attrs) => ({ 'data-math-source': String(attrs.content ?? '') }),
+      },
+      caption: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-caption'),
+        renderHTML: (attrs) => (attrs.caption ? { 'data-caption': attrs.caption } : {}),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'figure[data-type="math"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['figure', mergeAttributes(HTMLAttributes, { 'data-type': 'math', class: 'math-block' })];
+  },
+
+  addNodeView() {
+    return ({ node, view, getPos }) => {
+      let currentNode = node;
+      const dom = document.createElement('figure');
+      dom.className = 'math-block editor-math';
+      dom.setAttribute('data-type', 'math');
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'editor-math-input';
+      input.value = String(currentNode.attrs.content ?? '');
+      input.placeholder = 'LaTeX formula (e.g. \\sum_{i=1}^n x_i)';
+      input.style.cssText = 'width:100%;font-family:var(--font-mono);font-size:0.9rem;padding:0.45rem 0.6rem;border:1px solid var(--border);border-radius:6px;background:var(--surface-subtle);color:var(--ink);';
+      input.addEventListener('change', () => {
+        setNodeAttrsAtPos(view, getPos, 'mathBlock', { content: input.value });
+      });
+
+      const cap = document.createElement('input');
+      cap.type = 'text';
+      cap.placeholder = 'Optional caption…';
+      cap.value = String(currentNode.attrs.caption ?? '');
+      cap.style.cssText = 'width:100%;margin-top:0.35rem;font-size:0.82rem;padding:0.25rem 0.5rem;border:1px dashed var(--border);border-radius:4px;background:transparent;color:var(--ink-muted);';
+      cap.addEventListener('change', () => {
+        setNodeAttrsAtPos(view, getPos, 'mathBlock', { caption: cap.value || null });
+      });
+
+      dom.append(input, cap);
+
+      return {
+        dom,
+        update: (updatedNode) => {
+          if (updatedNode.type.name !== 'mathBlock') return false;
+          currentNode = updatedNode;
+          if (document.activeElement !== input) {
+            input.value = String(updatedNode.attrs.content ?? '');
+          }
+          if (document.activeElement !== cap) {
+            cap.value = String(updatedNode.attrs.caption ?? '');
+          }
+          return true;
+        },
+        stopEvent: (e) => e.target === input || e.target === cap,
+        ignoreMutation: () => true,
+      };
+    };
+  },
+});
+
+// ---------------------------------------------------------------------------
 // UniqueID (stable xs:ID-compliant block IDs across edits)
 // ---------------------------------------------------------------------------
 
@@ -996,6 +1082,7 @@ export function createUniqueIdExtension() {
       'comparison',
       'mermaidFigure',
       'chart',
+      'mathBlock',
       'table',
     ],
     generateID: ({ node }) => generateSafeId(node.type.name.slice(0, 4).toLowerCase()),

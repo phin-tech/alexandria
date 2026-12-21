@@ -938,4 +938,151 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 18. alexandria_diff_versions
+  # ---------------------------------------------------------------------------
+  defmodule DiffVersions do
+    @moduledoc "Compute a line-level unified diff and stats between two immutable versions of a document."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_diff_versions"
+
+    alias Alexandria.Diff
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :from_version, :integer, required: true, description: "Older version number"
+      field :to_version, :integer, required: true, description: "Newer version number"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+      from_n = Tools.get_arg(params, :from_version)
+      to_n = Tools.get_arg(params, :to_version)
+
+      resp =
+        Tools.with_readable_doc(frame, doc_id, fn doc ->
+          with %{} = from_v <- Documents.get_version(doc, from_n),
+               %{} = to_v <- Documents.get_version(doc, to_n),
+               {:ok, old_src} <- Documents.read_version_source(doc, from_v),
+               {:ok, new_src} <- Documents.read_version_source(doc, to_v) do
+            diff = Diff.diff_texts(old_src, new_src)
+
+            Tools.ok(
+              Tools.wrap_untrusted(%{
+                "from_version" => from_v.version,
+                "to_version" => to_v.version,
+                "stats" => diff.stats,
+                "identical" => diff.identical,
+                "unified_diff" => Diff.to_unified(diff, "v#{from_v.version}", "v#{to_v.version}")
+              })
+            )
+          else
+            nil -> Tools.err(%{"error" => "not_found", "message" => "One or both versions not found"})
+            {:error, reason} -> Tools.err(%{"error" => "diff_failed", "message" => inspect(reason)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 19. alexandria_restore_version
+  # ---------------------------------------------------------------------------
+  defmodule RestoreVersion do
+    @moduledoc "Restore an older immutable version by republishing it as vN+1. Requires bearer auth and editor/author role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_restore_version"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :version, :integer, required: true, description: "Historical version number to restore"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+      ver = Tools.get_arg(params, :version)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :edit, fn user, doc, _role ->
+          Tools.handle_publish_result(Publishing.restore_version(user, doc, ver))
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 20. alexandria_fork_document
+  # ---------------------------------------------------------------------------
+  defmodule ForkDocument do
+    @moduledoc "Duplicate / fork a readable document or template into a new private document owned by the caller. Requires bearer auth."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_fork_document"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Source document UUID or slug"
+      field :folder, :string, description: "Optional destination folder name"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+      folder = Tools.get_arg(params, :folder)
+
+      resp =
+        case {Tools.auth_method(frame), Tools.current_user(frame)} do
+          {:bearer, user} when not is_nil(user) ->
+            Tools.with_readable_doc(frame, doc_id, fn doc ->
+              Tools.handle_publish_result(Publishing.duplicate_document(user, doc, %{"folder" => folder}))
+            end)
+
+          _ ->
+            Tools.err(%{"error" => "unauthorized", "message" => "Valid bearer API token required"})
+        end
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 21. alexandria_list_backlinks
+  # ---------------------------------------------------------------------------
+  defmodule ListBacklinks do
+    @moduledoc "List accessible documents that link to or reference the target document."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_list_backlinks"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :document_id, :string, required: true, description: "Target document UUID or slug"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_readable_doc(frame, doc_id, fn doc ->
+          links =
+            frame
+            |> Tools.current_user()
+            |> Documents.find_backlinks(doc)
+            |> Enum.map(&Presenters.document/1)
+
+          Tools.ok(Tools.wrap_untrusted(%{"backlinks" => links}))
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
 end

@@ -1,11 +1,13 @@
 defmodule AlexandriaWeb.SessionController do
   use AlexandriaWeb, :controller
 
-  alias Alexandria.Accounts
+  alias Alexandria.{Accounts, Documents}
 
   def create(conn, %{"session" => %{"email" => email, "password" => password}}) do
     case Accounts.authenticate_user(email, password) do
       {:ok, user} ->
+        Documents.redeem_invites_for_user(user)
+        maybe_redeem_session_invite(conn, user)
         token = Accounts.create_session_token(user)
         return_to = get_session(conn, :oauth_return_to)
         dest = if is_binary(return_to) and String.starts_with?(return_to, "/oauth/authorize"), do: return_to, else: ~p"/"
@@ -13,6 +15,7 @@ defmodule AlexandriaWeb.SessionController do
         conn
         |> configure_session(renew: true)
         |> delete_session(:oauth_return_to)
+        |> delete_session(:pending_invite_token)
         |> put_session(:session_token, token)
         |> put_flash(:info, "Welcome back, #{user.name || user.email}.")
         |> redirect(to: dest)
@@ -33,10 +36,13 @@ defmodule AlexandriaWeb.SessionController do
   def register(conn, %{"user" => params}) do
     case Accounts.public_register_user(params) do
       {:ok, user} ->
+        Documents.redeem_invites_for_user(user)
+        maybe_redeem_session_invite(conn, user)
         token = Accounts.create_session_token(user)
 
         conn
         |> configure_session(renew: true)
+        |> delete_session(:pending_invite_token)
         |> put_session(:session_token, token)
         |> put_flash(:info, "Account created. Welcome to Alexandria.")
         |> redirect(to: ~p"/")
@@ -60,6 +66,13 @@ defmodule AlexandriaWeb.SessionController do
     |> configure_session(drop: true)
     |> put_flash(:info, "Signed out.")
     |> redirect(to: ~p"/")
+  end
+
+  defp maybe_redeem_session_invite(conn, user) do
+    case get_session(conn, :pending_invite_token) do
+      tok when is_binary(tok) and tok != "" -> Documents.redeem_invite_token(user, tok)
+      _ -> :ok
+    end
   end
 
   defp format_changeset_errors(changeset) do

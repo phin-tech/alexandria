@@ -11,9 +11,9 @@ defmodule Alexandria.MCPServer do
   use Anubis.Server,
     name: "alexandria-server",
     version: "1.0.0",
-    capabilities: [:tools]
+    capabilities: [:tools, :resources]
 
-  alias Alexandria.MCPServer.Tools
+  alias Alexandria.MCPServer.{Resources, Tools}
 
   component Tools.Validate, name: "alexandria_validate"
   component Tools.Publish, name: "alexandria_publish"
@@ -31,6 +31,12 @@ defmodule Alexandria.MCPServer do
   component Tools.IncorporateProposals, name: "alexandria_incorporate_proposals"
   component Tools.ApplyEdit, name: "alexandria_apply_edit"
   component Tools.ProposeSuggestion, name: "alexandria_propose_suggestion"
+  component Tools.DiffVersions, name: "alexandria_diff_versions"
+  component Tools.RestoreVersion, name: "alexandria_restore_version"
+  component Tools.ForkDocument, name: "alexandria_fork_document"
+  component Tools.ListBacklinks, name: "alexandria_list_backlinks"
+
+  component Resources.DocumentPreview, name: "alexandria_document_preview"
 
   @impl true
   def init(_client_info, frame) do

@@ -107,6 +107,9 @@ defmodule AlexandriaWeb.SandboxPlug do
 
   defp bridge_snippet do
     ~S"""
+    <div data-alexandria-banner style="position:sticky;top:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;gap:8px;padding:5px 12px;font:500 11px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fef3c7;color:#78350f;border-bottom:1px solid #f59e0b;">
+      <span>Sandboxed interactive report · User- or AI-generated content. Verify before relying on it.</span>
+    </div>
     <style data-alexandria-bridge>
     ::highlight(ax-comments){background-color:rgba(245,158,11,0.22);}
     ::highlight(ax-active){background-color:rgba(245,158,11,0.5);}

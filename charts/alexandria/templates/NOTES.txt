@@ -3,6 +3,10 @@ Alexandria has been deployed!
 App URL:     https://{{ .Values.config.phxHost }}
 MCP URL:     https://{{ .Values.config.phxHost }}/mcp
 Sandbox URL: {{ .Values.config.sandboxUrl }}
+{{- if .Values.config.mcpOAuth.enabled }}
+OAuth PRM:   https://{{ .Values.config.phxHost }}/.well-known/oauth-protected-resource
+OAuth AS:    https://{{ .Values.config.phxHost }}/.well-known/oauth-authorization-server
+{{- end }}
 
 Next steps:
 1. Sign in with your bootstrap admin account (if configured) and visit /admin/users to add users.

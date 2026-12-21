@@ -61,6 +61,8 @@ spec:
             {{- end }}
             - name: ALLOW_SIGNUPS
               value: {{ .Values.config.allowSignups | quote }}
+            - name: MCP_OAUTH_ENABLED
+              value: {{ .Values.config.mcpOAuth.enabled | quote }}
             {{- if .Values.config.bootstrapAdminEmail }}
             - name: BOOTSTRAP_ADMIN_EMAIL
               value: {{ .Values.config.bootstrapAdminEmail | quote }}

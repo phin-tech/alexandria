@@ -101,10 +101,23 @@ defmodule AlexandriaWeb.Router do
     get "/auth/oidc/config", OIDCController, :config
   end
 
+  # OAuth 2.1 discovery, Dynamic Client Registration, and token exchange for MCP clients
+  scope "/", AlexandriaWeb do
+    pipe_through :api
+
+    get "/.well-known/oauth-protected-resource", OAuthController, :protected_resource
+    get "/.well-known/oauth-protected-resource/mcp", OAuthController, :protected_resource
+    get "/.well-known/oauth-authorization-server", OAuthController, :authorization_server
+    post "/oauth/register", OAuthController, :register
+    post "/oauth/token", OAuthController, :token
+  end
+
   # Browser session & OIDC routes
   scope "/", AlexandriaWeb do
     pipe_through :browser
 
+    get "/oauth/authorize", OAuthController, :authorize
+    post "/oauth/authorize", OAuthController, :authorize_decision
     get "/auth/oidc/login", OIDCController, :login
     get "/auth/oidc/callback", OIDCController, :callback
     post "/session", SessionController, :create

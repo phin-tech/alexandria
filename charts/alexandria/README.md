@@ -33,4 +33,5 @@ helm install alexandria ./charts/alexandria \
 - **Sandbox isolation:** Always expose `ingress.sandboxHost` on a **separate hostname/domain** from `ingress.host` so interactive HTML reports (Quarto, Plotly, Observable) never share cookies or origin with the main app.
 - **Database migrations & bootstrap admin:** Run automatically at container start via `Alexandria.Release.migrate/0` and `Alexandria.Release.bootstrap_admin/0`.
 - **Self-signups:** Disabled when `config.allowSignups=false`; admins add users at `/admin/users`.
+- **MCP OAuth 2.1:** Enabled by default (`config.mcpOAuth.enabled=true`). Exposes RFC 9728/8414 discovery (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`), Dynamic Client Registration (`/oauth/register`), PKCE `S256` consent (`/oauth/authorize`), and token exchange (`/oauth/token`). Issued tokens appear as revocable rows under `/settings/tokens`.
 - **Persistence:** Uploads live at `/data/uploads` on a `5Gi` PVC by default (set `persistence.enabled=false` if using external storage).

@@ -7,12 +7,15 @@ defmodule AlexandriaWeb.SessionController do
     case Accounts.authenticate_user(email, password) do
       {:ok, user} ->
         token = Accounts.create_session_token(user)
+        return_to = get_session(conn, :oauth_return_to)
+        dest = if is_binary(return_to) and String.starts_with?(return_to, "/oauth/authorize"), do: return_to, else: ~p"/"
 
         conn
         |> configure_session(renew: true)
+        |> delete_session(:oauth_return_to)
         |> put_session(:session_token, token)
         |> put_flash(:info, "Welcome back, #{user.name || user.email}.")
-        |> redirect(to: ~p"/")
+        |> redirect(to: dest)
 
       {:error, :invalid_credentials} ->
         conn

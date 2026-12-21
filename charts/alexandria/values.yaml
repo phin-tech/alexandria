@@ -18,6 +18,8 @@ config:
   sandboxUrl: https://alexandria-sandbox.example.com
   sandboxFrameAncestors: "" # Defaults to https://<phxHost>
   allowSignups: false
+  mcpOAuth:
+    enabled: true # Exposes /.well-known/oauth-* + /oauth/{register,authorize,token} for MCP clients
   bootstrapAdminEmail: ""
   poolSize: 10
   databaseSsl: "false" # Set "require" for managed/CNPG Postgres TLS

@@ -116,14 +116,28 @@ defmodule AlexandriaWeb.McpGuideLive do
     </div>
 
     <div class="panel">
-      <h2 class="side-title">MCP OAuth 2.1 (coming next)</h2>
-      <p style="margin: 0; font-size: 0.88rem; color: var(--ink-secondary); line-height: 1.55;">
-        Today MCP authentication uses personal bearer API tokens (<code>Authorization: Bearer alex_…</code>).
-        Full MCP OAuth 2.1 support — Protected Resource Metadata
-        (<code>/.well-known/oauth-protected-resource</code>), Authorization Server discovery,
-        Dynamic Client Registration, and PKCE consent backed by Alexandria sessions — will let clients
-        like Claude Desktop and Cursor sign in interactively with no manual token pasting.
-      </p>
+      <h2 class="side-title">OAuth 2.1 for MCP clients</h2>
+      <%= if Alexandria.OAuth.enabled?() do %>
+        <p style="margin: 0 0 0.75rem; font-size: 0.88rem; color: var(--ink-secondary); line-height: 1.55;">
+          Enabled — clients that support MCP OAuth 2.1 (Claude Desktop, Claude Code, Cursor, VS Code) can
+          discover Alexandria automatically and sign in with PKCE (<code>S256</code>) backed by your Alexandria session.
+          Approved clients appear under <a href={~p"/settings/tokens"}>API Tokens</a> and can be revoked anytime.
+        </p>
+        <dl class="meta-list" style="margin: 0;">
+          <dt>Protected Resource Metadata</dt>
+          <dd class="mono"><a href={"#{@base_url}/.well-known/oauth-protected-resource"} target="_blank" rel="noopener noreferrer"><%= @base_url %>/.well-known/oauth-protected-resource</a></dd>
+          <dt>Authorization Server Metadata</dt>
+          <dd class="mono"><a href={"#{@base_url}/.well-known/oauth-authorization-server"} target="_blank" rel="noopener noreferrer"><%= @base_url %>/.well-known/oauth-authorization-server</a></dd>
+          <dt>Dynamic Client Registration</dt>
+          <dd class="mono"><%= @base_url %>/oauth/register</dd>
+          <dt>Authorize / Token</dt>
+          <dd class="mono"><%= @base_url %>/oauth/authorize · <%= @base_url %>/oauth/token</dd>
+        </dl>
+      <% else %>
+        <p style="margin: 0; font-size: 0.88rem; color: var(--ink-muted);">
+          MCP OAuth is disabled (<code>MCP_OAUTH_ENABLED=false</code>). Use personal bearer API tokens instead.
+        </p>
+      <% end %>
     </div>
     """
   end

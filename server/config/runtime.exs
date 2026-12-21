@@ -43,6 +43,11 @@ if raw_signups = System.get_env("ALLOW_SIGNUPS") do
   config :alexandria, :allow_signups, enabled
 end
 
+if raw_oauth = System.get_env("MCP_OAUTH_ENABLED") do
+  enabled = String.downcase(String.trim(raw_oauth)) not in ["false", "0", "no", "off"]
+  config :alexandria, :mcp_oauth_enabled, enabled
+end
+
 # Optional OAuth 2.0 / OIDC SSO (Okta, Entra ID, Google Workspace, Keycloak)
 if oidc_issuer = System.get_env("OIDC_ISSUER") do
   config :alexandria, :oidc,

@@ -286,6 +286,7 @@ defmodule Alexandria.Documents do
 
     base
     |> apply_visibility_filter(filters["visibility"] || filters[:visibility])
+    |> apply_status_filter(filters["status"] || filters[:status])
     |> apply_tag_filter(filters["tag"] || filters[:tag])
     |> apply_search_filter(filters["q"] || filters[:q])
     |> order_by([d], desc: d.updated_at)
@@ -401,6 +402,37 @@ defmodule Alexandria.Documents do
     doc
     |> Document.review_mode_changeset(%{review_mode: review_mode})
     |> Repo.update()
+  end
+
+  def update_status(%Document{} = doc, status) do
+    doc
+    |> Document.status_changeset(%{status: status})
+    |> Repo.update()
+  end
+
+  def delete_document(%User{} = actor, %Document{} = doc) do
+    if not can_manage?(actor, doc) do
+      {:error, :forbidden}
+    else
+      # Stop any live Yjs room before deleting DB rows
+      case Registry.lookup(Alexandria.YDocRegistry, doc.id) do
+        [{pid, _}] -> DynamicSupervisor.terminate_child(Alexandria.YDocSupervisor, pid)
+        [] -> :ok
+      end
+
+      # Delete DB row (cascades versions, assets, collaborators, annotations, drafts, ydoc updates)
+      Repo.delete(doc)
+    end
+  end
+
+  defp apply_status_filter(query, "archived") do
+    from d in query, where: d.status == "archived"
+  end
+
+  defp apply_status_filter(query, "all"), do: query
+
+  defp apply_status_filter(query, _active_default) do
+    from d in query, where: d.status != "archived"
   end
 
   defp apply_visibility_filter(query, vis) when vis in ["private", "shared"] do

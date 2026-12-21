@@ -13,9 +13,10 @@ defmodule AlexandriaWeb.LibraryLive do
      |> assign(:page_title, "Library")
      |> assign(:q, "")
      |> assign(:visibility, "")
+     |> assign(:status, "active")
      |> assign(:tag, "")
      |> assign(:available_tags, tags)
-     |> assign(:documents, Documents.list_accessible(user))}
+     |> assign(:documents, Documents.list_accessible(user, %{"status" => "active"}))}
   end
 
   @impl true
@@ -23,14 +24,16 @@ defmodule AlexandriaWeb.LibraryLive do
     user = socket.assigns[:current_user]
     q = Map.get(params, "q", "")
     visibility = Map.get(params, "visibility", "")
+    status = Map.get(params, "status", "active")
     tag = Map.get(params, "tag", "")
 
-    docs = Documents.list_accessible(user, %{"q" => q, "visibility" => visibility, "tag" => tag})
+    docs = Documents.list_accessible(user, %{"q" => q, "visibility" => visibility, "status" => status, "tag" => tag})
 
     {:noreply,
      socket
      |> assign(:q, q)
      |> assign(:visibility, visibility)
+     |> assign(:status, status)
      |> assign(:tag, tag)
      |> assign(:documents, docs)}
   end
@@ -68,6 +71,11 @@ defmodule AlexandriaWeb.LibraryLive do
         <%= if @current_user do %>
           <option value="private" selected={@visibility == "private"}>Private</option>
         <% end %>
+      </select>
+      <select name="status" class="select filter-select" aria-label="Filter by status">
+        <option value="active" selected={@status == "active"}>Active</option>
+        <option value="archived" selected={@status == "archived"}>Archived</option>
+        <option value="all" selected={@status == "all"}>All</option>
       </select>
       <select name="tag" class="select filter-select" aria-label="Filter by tag">
         <option value="" selected={@tag == ""}>All tags</option>

@@ -84,6 +84,7 @@ defmodule AlexandriaWeb.Router do
     delete "/auth/tokens/:id", AuthController, :revoke_token
     post "/documents", DocumentController, :create
     patch "/documents/:id", DocumentController, :update
+    delete "/documents/:id", DocumentController, :delete
     post "/documents/:id/versions", DocumentController, :create_version
     post "/documents/:id/collaborators", CollaboratorController, :create
     delete "/documents/:id/collaborators/:user_id", CollaboratorController, :delete

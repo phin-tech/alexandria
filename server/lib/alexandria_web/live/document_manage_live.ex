@@ -101,6 +101,51 @@ defmodule AlexandriaWeb.DocumentManageLive do
   end
 
   @impl true
+  def handle_event("toggle_archive", _params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    if Documents.can_manage?(user, doc) do
+      next_status = if doc.status == "archived", do: "published", else: "archived"
+
+      case Documents.update_status(doc, next_status) do
+        {:ok, updated} ->
+          msg = if updated.status == "archived", do: "Document archived.", else: "Document restored."
+
+          {:noreply,
+           socket
+           |> assign(:doc, updated)
+           |> put_flash(:info, msg)}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Failed to update document status.")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Only the document author can archive or restore.")}
+    end
+  end
+
+  @impl true
+  def handle_event("delete_document", _params, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Documents.delete_document(user, doc) do
+      {:ok, _} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Deleted \"#{doc.title}\".")
+         |> redirect(to: ~p"/")}
+
+      {:error, :forbidden} ->
+        {:noreply, put_flash(socket, :error, "Only the document author can delete this document.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Failed to delete document.")}
+    end
+  end
+
+  @impl true
   def handle_event("add_collaborator", %{"email" => email, "role" => role}, socket) do
     user = socket.assigns[:current_user]
     doc = socket.assigns.doc
@@ -190,6 +235,18 @@ defmodule AlexandriaWeb.DocumentManageLive do
           <% next_vis = if @doc.visibility == "shared", do: "private", else: "shared" %>
           <button type="button" phx-click="toggle_visibility" phx-value-visibility={next_vis} class="btn btn-sm">
             Make <%= next_vis %>
+          </button>
+          <button type="button" phx-click="toggle_archive" class="btn btn-sm">
+            <%= if @doc.status == "archived", do: "Restore", else: "Archive" %>
+          </button>
+          <button
+            type="button"
+            phx-click="delete_document"
+            data-confirm={"Permanently delete \"#{@doc.title}\" and all its versions? This cannot be undone."}
+            class="btn btn-sm"
+            style="color: var(--err-ink); border-color: var(--err-border);"
+          >
+            Delete
           </button>
         <% end %>
       </div>

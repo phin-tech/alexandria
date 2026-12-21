@@ -76,20 +76,21 @@ defmodule AlexandriaWeb.API.DocumentController do
 
     case Documents.authorize_role(user, id, :manage) do
       {:ok, doc, role} ->
-        case params["visibility"] do
-          nil ->
-            json(conn, %{document: Presenters.document(doc, role)})
+        result =
+          with {:ok, d} <- maybe_update_visibility(doc, params["visibility"]),
+               {:ok, d} <- maybe_update_status(d, params["status"]),
+               {:ok, d} <- maybe_update_review_mode(d, params["review_mode"]) do
+            {:ok, d}
+          end
 
-          visibility ->
-            case Documents.update_visibility(doc, visibility) do
-              {:ok, updated} ->
-                json(conn, %{document: Presenters.document(updated, role)})
+        case result do
+          {:ok, updated} ->
+            json(conn, %{document: Presenters.document(updated, role)})
 
-              {:error, cs} ->
-                conn
-                |> put_status(:unprocessable_entity)
-                |> json(%{error: "validation_failed", errors: Presenters.changeset_errors(cs)})
-            end
+          {:error, cs} ->
+            conn
+            |> put_status(:unprocessable_entity)
+            |> json(%{error: "validation_failed", errors: Presenters.changeset_errors(cs)})
         end
 
       {:error, :not_found} ->
@@ -102,6 +103,37 @@ defmodule AlexandriaWeb.API.DocumentController do
         unauthorized(conn)
     end
   end
+
+  def delete(conn, %{"id" => id}) do
+    user = conn.assigns.current_user
+
+    case Documents.authorize_role(user, id, :manage) do
+      {:ok, doc, _role} ->
+        case Documents.delete_document(user, doc) do
+          {:ok, _} -> json(conn, %{deleted: true, id: doc.id})
+          {:error, :forbidden} -> forbidden(conn)
+          {:error, reason} -> conn |> put_status(:internal_server_error) |> json(%{error: inspect(reason)})
+        end
+
+      {:error, :not_found} ->
+        not_found(conn, "Document not found")
+
+      {:error, :forbidden} ->
+        forbidden(conn)
+
+      {:error, :unauthorized} ->
+        unauthorized(conn)
+    end
+  end
+
+  defp maybe_update_visibility(doc, nil), do: {:ok, doc}
+  defp maybe_update_visibility(doc, v), do: Documents.update_visibility(doc, v)
+
+  defp maybe_update_status(doc, nil), do: {:ok, doc}
+  defp maybe_update_status(doc, s), do: Documents.update_status(doc, s)
+
+  defp maybe_update_review_mode(doc, nil), do: {:ok, doc}
+  defp maybe_update_review_mode(doc, m), do: Documents.update_review_mode(doc, m)
 
   def list_versions(conn, %{"id" => id}) do
     with_readable_document(conn, id, fn doc ->

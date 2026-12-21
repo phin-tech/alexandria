@@ -63,6 +63,13 @@ defmodule Alexandria.Documents.Document do
     |> validate_inclusion(:review_mode, @valid_review_modes)
   end
 
+  def status_changeset(document, attrs) do
+    document
+    |> cast(attrs, [:status])
+    |> validate_required([:status])
+    |> validate_inclusion(:status, @valid_statuses)
+  end
+
   defp validate_slug(changeset) do
     case get_change(changeset, :slug) do
       nil ->

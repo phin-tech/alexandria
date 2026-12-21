@@ -214,10 +214,6 @@ export const DefinitionNode = Node.create({
       header.className = 'editor-definition-header';
       header.contentEditable = 'false';
 
-      const badge = document.createElement('span');
-      badge.className = 'editor-definition-badge';
-      badge.textContent = 'TERM';
-
       const termInput = document.createElement('input');
       termInput.type = 'text';
       termInput.className = 'editor-definition-term definition-term';
@@ -229,7 +225,7 @@ export const DefinitionNode = Node.create({
         setNodeAttrsAtPos(view, getPos, 'definition', { term: termInput.value });
       });
 
-      header.append(badge, termInput);
+      header.append(termInput);
 
       const contentDOM = document.createElement('div');
       contentDOM.className = 'editor-definition-meaning definition-meaning';

@@ -585,17 +585,38 @@
 }
 
 .editor-callout-kind {
+  appearance: none;
+  -webkit-appearance: none;
   font-family: var(--font-sans);
   font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  padding: 0.14rem 0.38rem;
+  padding: 0.1rem 0.28rem;
+  margin-left: -0.28rem;
   border-radius: 4px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ink-secondary);
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.callout-note .editor-callout-kind { color: var(--note-accent); }
+.callout-tip .editor-callout-kind { color: var(--tip-accent); }
+.callout-warning .editor-callout-kind { color: var(--warning-accent); }
+.callout-caution .editor-callout-kind { color: var(--caution-accent); }
+.callout-important .editor-callout-kind { color: var(--important-accent); }
+
+.editor-callout-kind:hover:not(:disabled),
+.editor-callout-kind:focus:not(:disabled) {
+  outline: none;
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.editor-callout-kind:disabled {
+  cursor: default;
 }
 
 .editor-callout-title {

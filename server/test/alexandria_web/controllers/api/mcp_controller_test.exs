@@ -87,7 +87,8 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_diff_versions",
                  "alexandria_restore_version",
                  "alexandria_fork_document",
-                 "alexandria_list_backlinks"
+                 "alexandria_list_backlinks",
+                 "alexandria_add_definition"
                ])
 
       # 5. tools/call alexandria_validate succeeds on example XML

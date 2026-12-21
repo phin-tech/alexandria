@@ -1085,4 +1085,65 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 22. alexandria_add_definition (dedicated glossary proposal tool)
+  # ---------------------------------------------------------------------------
+  defmodule AddDefinition do
+    @moduledoc "Propose a glossary definition (`kind: \"definition\"`, `status: \"open\"`) anchored to a document node. Authors and editors approve, revise, or reject it via the UI or `alexandria_review_annotation`; once accepted, it gains hover tooltips across the document and can be incorporated into vN+1."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_add_definition"
+
+    alias Alexandria.MCPServer.Tools
+    alias Alexandria.YDoc
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :node_id, :string, required: true, description: "Target stable node_id in the document"
+      field :term, :string, required: true, description: "Term or acronym being defined"
+      field :definition, :string, required: true, description: "Clear, concise definition text"
+      field :anchor_quote, :string, description: "Optional quoted text occurrence to anchor the tooltip highlight"
+      field :agent_name, :string, description: "Optional agent identifier stored in origin metadata"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :comment, fn user, doc, _role ->
+          term = Tools.get_arg(params, :term)
+          definition = Tools.get_arg(params, :definition)
+          agent = Tools.get_arg(params, :agent_name) || "mcp-agent"
+
+          attrs = %{
+            "node_id" => Tools.get_arg(params, :node_id),
+            "kind" => "definition",
+            "term" => term,
+            "body" => definition,
+            "anchor_quote" => Tools.get_arg(params, :anchor_quote) || term,
+            "origin" => %{"agent" => agent}
+          }
+
+          case Annotations.create(user, doc, attrs) do
+            {:ok, ann} ->
+              Phoenix.PubSub.broadcast(
+                Alexandria.PubSub,
+                YDoc.topic(doc),
+                {:annotations_updated, doc.id}
+              )
+
+              Tools.ok(%{"annotation" => Presenters.annotation(ann), "approval_required" => true})
+
+            {:error, :forbidden} ->
+              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot add definitions"})
+
+            {:error, %Ecto.Changeset{} = cs} ->
+              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
 end

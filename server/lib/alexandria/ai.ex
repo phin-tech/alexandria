@@ -366,7 +366,9 @@ defmodule Alexandria.AI do
           </untrusted_document_passage>
           """
 
-        call_req_llm(cfg, user_msg, system_prompt: system_msg)
+        tools = Map.get(params, :tools) || Map.get(params, "tools") || []
+        call_opts = [system_prompt: system_msg] ++ if(tools != [], do: [tools: tools], else: [])
+        call_req_llm(cfg, user_msg, call_opts)
     end
   end
 
@@ -392,10 +394,70 @@ defmodule Alexandria.AI do
          Notifications.agent_mention?(ann.body) and
          configured?(user) do
       Task.start(fn ->
+        def_tool =
+          ReqLLM.tool(
+            name: "add_definition",
+            description:
+              "Propose a glossary definition for a term or acronym in the document. " <>
+                "The definition is created as an open proposal that a human author or editor must approve before it becomes part of the glossary.",
+            parameter_schema: [
+              term: [type: :string, required: true, doc: "Exact term or acronym to define"],
+              definition: [type: :string, required: true, doc: "Clear, concise plain-English definition"]
+            ],
+            callback: fn _args -> {:ok, "queued"} end
+          )
+
         case suggest_edit(user, doc, %{
                quote: ann.anchor_quote || "",
-               instruction: ann.body
+               instruction: ann.body,
+               tools: [def_tool]
              }) do
+          {:ok, %{tool_calls: [_ | _] = calls, model: model, provider: prov, source: source}} ->
+            created_terms =
+              calls
+              |> Enum.filter(&(&1.name == "add_definition"))
+              |> Enum.flat_map(fn call ->
+                term = String.trim(to_string(call.arguments["term"] || ann.anchor_quote || ""))
+                meaning = String.trim(to_string(call.arguments["definition"] || ""))
+
+                if term != "" and meaning != "" do
+                  case Annotations.create(user, doc, %{
+                         "node_id" => ann.node_id,
+                         "kind" => "definition",
+                         "term" => term,
+                         "body" => meaning,
+                         "anchor_quote" => ann.anchor_quote || term,
+                         "origin" => %{
+                           "agent" => Atom.to_string(source),
+                           "provider" => prov,
+                           "model" => model
+                         }
+                       }) do
+                    {:ok, _def_ann} -> [term]
+                    _ -> []
+                  end
+                else
+                  []
+                end
+              end)
+
+            summary =
+              case created_terms do
+                [] -> "Agent invoked a tool, but no valid definition was created."
+                terms -> "Proposed glossary definition for #{Enum.join(terms, ", ")} (pending approval in the rail)."
+              end
+
+            _ =
+              Annotations.create(user, doc, %{
+                "parent_id" => ann.id,
+                "node_id" => ann.node_id,
+                "kind" => "comment",
+                "body" => summary,
+                "origin" => %{"agent" => Atom.to_string(source), "provider" => prov, "model" => model}
+              })
+
+            Phoenix.PubSub.broadcast(Alexandria.PubSub, YDoc.topic(doc), {:annotations_updated, doc.id})
+
           {:ok, %{body: reply_text, model: model, provider: prov, source: source}} ->
             case Annotations.create(user, doc, %{
                    "parent_id" => ann.id,
@@ -462,14 +524,33 @@ defmodule Alexandria.AI do
           n -> Keyword.put(list, :max_tokens, n)
         end
       end)
+      |> then(fn list ->
+        case Keyword.get(opts, :tools) do
+          tools when is_list(tools) and tools != [] -> Keyword.put(list, :tools, tools)
+          _ -> list
+        end
+      end)
 
     case ReqLLM.generate_text(model, prompt, req_opts) do
       {:ok, response} ->
-        case ReqLLM.Response.text(response) do
-          text when is_binary(text) and text != "" ->
-            {:ok, %{body: String.trim(text), model: cfg.model, provider: cfg.provider, source: cfg.source}}
+        tool_calls =
+          response
+          |> ReqLLM.Response.tool_calls()
+          |> Enum.map(&ReqLLM.ToolCall.to_map/1)
+          |> Enum.map(fn m ->
+            %{name: m["name"] || m[:name], arguments: m["arguments"] || m[:arguments] || %{}}
+          end)
 
-          _ ->
+        text = ReqLLM.Response.text(response)
+
+        cond do
+          tool_calls != [] ->
+            {:ok, %{body: String.trim(text || ""), tool_calls: tool_calls, model: cfg.model, provider: cfg.provider, source: cfg.source}}
+
+          is_binary(text) and text != "" ->
+            {:ok, %{body: String.trim(text), tool_calls: [], model: cfg.model, provider: cfg.provider, source: cfg.source}}
+
+          true ->
             # Reasoning/thinking models may exhaust max_tokens before emitting final text.
             thinking = ReqLLM.Response.thinking(response)
             finish = Map.get(response, :finish_reason)

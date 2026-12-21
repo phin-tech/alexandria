@@ -35,6 +35,7 @@ defmodule Alexandria.MCPServer do
   component Tools.RestoreVersion, name: "alexandria_restore_version"
   component Tools.ForkDocument, name: "alexandria_fork_document"
   component Tools.ListBacklinks, name: "alexandria_list_backlinks"
+  component Tools.AddDefinition, name: "alexandria_add_definition"
 
   component Resources.DocumentPreview, name: "alexandria_document_preview"
 

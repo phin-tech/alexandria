@@ -8,7 +8,7 @@
       <nav class="topnav" aria-label="Primary">
         <a href={~p"/"} class="nav-link">Library</a>
         <%= if assigns[:current_user] do %>
-          <a href={~p"/documents/new"} class="nav-link">Publish</a>
+          <a href={~p"/documents/new"} class="nav-link">New doc</a>
           <a href={~p"/settings/tokens"} class="nav-link">API Tokens</a>
           <span class="nav-divider" aria-hidden="true"></span>
           <span class="nav-user"><%= @current_user.name || @current_user.email %></span>

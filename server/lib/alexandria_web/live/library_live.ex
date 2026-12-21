@@ -46,7 +46,10 @@ defmodule AlexandriaWeb.LibraryLive do
         </p>
       </div>
       <%= if @current_user do %>
-        <a href={~p"/documents/new"} class="btn btn-primary">Publish document</a>
+        <div class="button-row">
+          <a href={~p"/documents/new?mode=xml"} class="btn btn-sm">Import XML</a>
+          <a href={~p"/documents/new"} class="btn btn-primary">New document</a>
+        </div>
       <% end %>
     </div>
 

@@ -176,6 +176,17 @@
             ...cfg,
             csrfToken: csrfToken || "",
             onPublish: async (xml) => {
+              if (cfg.createMode) {
+                const reply = await new Promise((resolve, reject) => {
+                  this.pushEvent("editor_publish_new", { xml }, (res) => {
+                    if (res && res.ok) resolve(res);
+                    else reject(new Error((res && res.error) || "Publish failed"));
+                  });
+                });
+                window.location.href = reply.url;
+                return { version: reply.version, url: reply.url };
+              }
+
               const res = await fetch(
                 `/api/v1/documents/${encodeURIComponent(cfg.pubId)}/draft/publish_xml`,
                 {

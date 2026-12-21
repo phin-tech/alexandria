@@ -113,6 +113,7 @@ defmodule AlexandriaWeb.SandboxPlug do
     </style>
     <script data-alexandria-bridge>
     (()=>{try{
+      if(window.parent===window)return;
       const MAX_Q=400,CTX=32,SKIP=/^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|SELECT|TEMPLATE)$/i;
       const collectText=()=>{
         const nodes=[];let full="",pos=0;

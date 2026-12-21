@@ -88,6 +88,15 @@ defmodule AlexandriaWeb.ReportComponents do
             <span data-theme-icon>◐</span>
           </button>
           <a
+            href={@sandbox_url}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="html-report-btn"
+            title="Open report full-screen in an isolated browser tab"
+          >
+            Pop out ↗
+          </a>
+          <a
             href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?download=1"}
             class="html-report-btn"
             download
@@ -98,6 +107,7 @@ defmodule AlexandriaWeb.ReportComponents do
             type="button"
             phx-click="report_toggle_comments"
             class={["html-report-btn", @comments_open && "is-active"]}
+            title={if(@comments_open, do: "Minimize comments", else: "Show comments")}
           >
             Comments (<%= @root_count %>)
           </button>
@@ -132,7 +142,15 @@ defmodule AlexandriaWeb.ReportComponents do
               <strong>Comments</strong>
               <span :if={@open_count > 0} class="html-report-open-pill"><%= @open_count %> open</span>
             </div>
-            <button type="button" phx-click="report_toggle_comments" class="html-report-close" aria-label="Close comments">×</button>
+            <button
+              type="button"
+              phx-click="report_toggle_comments"
+              class="html-report-close"
+              title="Minimize comments"
+              aria-label="Minimize comments"
+            >
+              »
+            </button>
           </div>
 
           <form :if={@can_comment} phx-submit="report_add_comment" class="html-report-composer" data-report-composer>

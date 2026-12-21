@@ -1216,9 +1216,15 @@
               <span class="ax-comment-author">
                 {thread.author_label ?? thread.origin_label ?? 'Reviewer'}
               </span>
-              <span class="ax-comment-status is-{thread.status || 'open'}">
-                {thread.status || 'open'}
-              </span>
+              {#if thread.kind === 'comment'}
+                {#if thread.status === 'accepted'}
+                  <span class="ax-comment-status is-accepted">resolved</span>
+                {/if}
+              {:else}
+                <span class="ax-comment-status is-{thread.status || 'open'}">
+                  {thread.status || 'open'}
+                </span>
+              {/if}
             </div>
 
             {#if thread.kind === 'definition' && thread.term}
@@ -1284,7 +1290,25 @@
                 onkeydown={(e) => e.stopPropagation()}
                 role="presentation"
               >
-                {#if canEdit && config.onReviewAnnotation && thread.status === 'open'}
+                {#if canEdit && config.onReviewAnnotation && thread.kind === 'comment'}
+                  {#if thread.status === 'open'}
+                    <button
+                      type="button"
+                      class="ax-mini-btn"
+                      onclick={() => reviewThread(thread.id, 'accepted')}
+                    >
+                      Resolve
+                    </button>
+                  {:else if thread.status === 'accepted'}
+                    <button
+                      type="button"
+                      class="ax-mini-btn"
+                      onclick={() => reviewThread(thread.id, 'open')}
+                    >
+                      Reopen
+                    </button>
+                  {/if}
+                {:else if canEdit && config.onReviewAnnotation && thread.status === 'open'}
                   <button
                     type="button"
                     class="ax-mini-btn is-primary"

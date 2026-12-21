@@ -397,6 +397,12 @@ defmodule Alexandria.Documents do
     |> Repo.update()
   end
 
+  def update_review_mode(%Document{} = doc, review_mode) do
+    doc
+    |> Document.review_mode_changeset(%{review_mode: review_mode})
+    |> Repo.update()
+  end
+
   defp apply_visibility_filter(query, vis) when vis in ["private", "shared"] do
     from d in query, where: d.visibility == ^vis
   end

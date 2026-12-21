@@ -327,12 +327,65 @@ export function captureAnchorFromSelection(editor: Editor, _ydoc?: Y.Doc): Captu
 // Decoration Builder & TipTap Extension
 // ---------------------------------------------------------------------------
 
+function escapeRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+interface AutoGlossaryEntry {
+  term: string;
+  ref: string;
+}
+
+function collectGlossaryTerms(
+  state: EditorState,
+  annotations: AnnotationRecord[],
+): AutoGlossaryEntry[] {
+  const byLower = new Map<string, AutoGlossaryEntry>();
+
+  // 1. Live <definition> blocks inside the editor document
+  state.doc.descendants((node) => {
+    if (node.type.name === 'definition') {
+      const term = typeof node.attrs?.term === 'string' ? node.attrs.term.trim() : '';
+      if (term.length >= 2) {
+        const key = term.toLowerCase();
+        if (!byLower.has(key)) {
+          byLower.set(key, {
+            term,
+            ref: typeof node.attrs?.id === 'string' && node.attrs.id ? node.attrs.id : key,
+          });
+        }
+      }
+      return false;
+    }
+    return true;
+  });
+
+  // 2. Settled (accepted/revised) definition annotations
+  for (const ann of annotations) {
+    if (ann.parent_id) continue;
+    if (ann.kind !== 'definition') continue;
+    if (ann.status !== 'accepted' && ann.status !== 'revised') continue;
+    const term = (ann.term ?? '').trim();
+    if (term.length >= 2) {
+      byLower.set(term.toLowerCase(), { term, ref: ann.id });
+    }
+  }
+
+  return Array.from(byLower.values()).sort((a, b) => b.term.length - a.term.length);
+}
+
+function isWordChar(ch: string | undefined): boolean {
+  if (!ch) return false;
+  return /[a-zA-Z0-9_]/.test(ch);
+}
+
 function buildDecorations(
   state: EditorState,
   annotations: AnnotationRecord[],
   activeId: string | null,
 ): DecorationSet {
   const decos: Decoration[] = [];
+  const occupied: Array<{ from: number; to: number }> = [];
 
   for (const ann of annotations) {
     // Only render root threads as highlights (replies share parent's highlight)
@@ -342,6 +395,8 @@ function buildDecorations(
 
     const range = resolveAnnotationRange(state, ann);
     if (!range) continue;
+
+    occupied.push(range);
 
     const isActive = ann.id === activeId;
     const isSettledDefinition =
@@ -374,6 +429,71 @@ function buildDecorations(
         'data-annotation-status': ann.status || 'open',
       }),
     );
+  }
+
+  // Auto-link matching occurrences of defined terms across the prose (non-mutating Decorations)
+  const terms = collectGlossaryTerms(state, annotations);
+  if (terms.length > 0) {
+    const pattern = new RegExp(
+      terms.map((t) => escapeRegex(t.term)).join('|'),
+      'gi',
+    );
+    const refByLower = new Map(terms.map((t) => [t.term.toLowerCase(), t.ref]));
+    const skipBlocks = new Set(['codeBlock', 'mermaidFigure', 'chart', 'heading', 'definition']);
+
+    const overlapsOccupied = (from: number, to: number) =>
+      occupied.some((r) => from < r.to && to > r.from);
+
+    const walk = (node: EditorState['doc'], posOffset: number, skip: boolean) => {
+      if (skip) return;
+      if (node.isText && node.text) {
+        // Don't auto-link inside inline code, links, or existing explicit <term> marks
+        const hasSkipMark = node.marks.some(
+          (m) => m.type.name === 'term' || m.type.name === 'code' || m.type.name === 'link',
+        );
+        if (hasSkipMark) return;
+
+        pattern.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = pattern.exec(node.text)) !== null) {
+          const matchedText = match[0];
+          const startIdx = match.index;
+          const endIdx = startIdx + matchedText.length;
+
+          // Require word boundaries on outer edges
+          if (isWordChar(matchedText[0]) && isWordChar(node.text[startIdx - 1])) continue;
+          if (
+            isWordChar(matchedText[matchedText.length - 1]) &&
+            isWordChar(node.text[endIdx])
+          ) {
+            continue;
+          }
+
+          const from = posOffset + startIdx;
+          const to = posOffset + endIdx;
+          if (overlapsOccupied(from, to)) continue;
+
+          const ref = refByLower.get(matchedText.toLowerCase());
+          if (!ref) continue;
+
+          occupied.push({ from, to });
+          decos.push(
+            Decoration.inline(from, to, {
+              class: 'editor-term editor-term-auto',
+              'data-term-ref': ref,
+            }),
+          );
+        }
+        return;
+      }
+
+      if (skipBlocks.has(node.type.name)) return;
+      node.forEach((child, offset) => {
+        walk(child, posOffset + offset + (node.type.name === 'doc' ? 0 : 1), false);
+      });
+    };
+
+    walk(state.doc, 0, false);
   }
 
   return DecorationSet.create(state.doc, decos);

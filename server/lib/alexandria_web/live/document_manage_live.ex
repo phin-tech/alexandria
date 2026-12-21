@@ -80,6 +80,27 @@ defmodule AlexandriaWeb.DocumentManageLive do
   end
 
   @impl true
+  def handle_event("toggle_review_mode", %{"review-mode" => mode}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    if Documents.can_manage?(user, doc) and mode in ["direct", "review"] do
+      case Documents.update_review_mode(doc, mode) do
+        {:ok, updated} ->
+          {:noreply,
+           socket
+           |> assign(:doc, updated)
+           |> put_flash(:info, "Workflow updated to #{updated.review_mode} mode.")}
+
+        {:error, _} ->
+          {:noreply, put_flash(socket, :error, "Failed to update review mode.")}
+      end
+    else
+      {:noreply, put_flash(socket, :error, "Only the document author can change review mode.")}
+    end
+  end
+
+  @impl true
   def handle_event("add_collaborator", %{"email" => email, "role" => role}, socket) do
     user = socket.assigns[:current_user]
     doc = socket.assigns.doc
@@ -156,6 +177,16 @@ defmodule AlexandriaWeb.DocumentManageLive do
       <div class="button-row">
         <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Back to document</a>
         <%= if @can_manage do %>
+          <% next_mode = if @doc.review_mode == "review", do: "direct", else: "review" %>
+          <button
+            type="button"
+            phx-click="toggle_review_mode"
+            phx-value-review-mode={next_mode}
+            class="btn btn-sm"
+            title="Direct mode auto-accepts author/editor definitions & revisions; Review mode requires explicit Accept/Revise/Reject."
+          >
+            Mode: <%= String.capitalize(@doc.review_mode || "direct") %> → <%= String.capitalize(next_mode) %>
+          </button>
           <% next_vis = if @doc.visibility == "shared", do: "private", else: "shared" %>
           <button type="button" phx-click="toggle_visibility" phx-value-visibility={next_vis} class="btn btn-sm">
             Make <%= next_vis %>

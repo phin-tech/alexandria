@@ -6,6 +6,7 @@ defmodule Alexandria.Documents.Document do
   @foreign_key_type :binary_id
 
   @valid_visibilities ~w(private shared)
+  @valid_review_modes ~w(direct review)
   @valid_statuses ~w(draft review published archived)
 
   schema "documents" do
@@ -15,6 +16,7 @@ defmodule Alexandria.Documents.Document do
     field :subtitle, :string
     field :summary, :string
     field :visibility, :string, default: "private"
+    field :review_mode, :string, default: "direct"
     field :tags, {:array, :string}, default: []
     field :latest_version, :integer, default: 0
     field :status, :string, default: "published"
@@ -52,6 +54,13 @@ defmodule Alexandria.Documents.Document do
     |> cast(attrs, [:visibility])
     |> validate_required([:visibility])
     |> validate_inclusion(:visibility, @valid_visibilities)
+  end
+
+  def review_mode_changeset(document, attrs) do
+    document
+    |> cast(attrs, [:review_mode])
+    |> validate_required([:review_mode])
+    |> validate_inclusion(:review_mode, @valid_review_modes)
   end
 
   defp validate_slug(changeset) do

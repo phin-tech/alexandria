@@ -215,6 +215,26 @@
         return glossaryLookup.byTerm.get(normalizedRef) ?? null;
       }
     }
+    // Fallback: resolve newly added live <definition> blocks in the open Y.Doc
+    if (editor && !editor.isDestroyed && label) {
+      let liveEntry: GlossaryEntry | null = null;
+      editor.state.doc.descendants((node) => {
+        if (liveEntry) return false;
+        if (node.type.name === 'definition') {
+          const term = typeof node.attrs?.term === 'string' ? node.attrs.term.trim() : '';
+          if (term.toLowerCase() === label || (ref && node.attrs?.id === ref)) {
+            liveEntry = {
+              term: term || label,
+              body: node.textContent.trim(),
+              source: 'definition',
+            };
+            return false;
+          }
+        }
+        return true;
+      });
+      if (liveEntry) return liveEntry;
+    }
     return null;
   }
 

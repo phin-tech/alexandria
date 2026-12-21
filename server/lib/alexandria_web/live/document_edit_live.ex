@@ -141,9 +141,13 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
     case Annotations.create(user, doc, attrs) do
       {:ok, ann} ->
+        # Re-read doc.review_mode so toggles in Manage take effect immediately
+        fresh_doc = Documents.get_document(doc.id) || doc
+
         ann =
-          if socket.assigns.role in [:author, :editor] and ann.kind in ["definition", "revision"] do
-            case Annotations.review(user, doc, ann, %{"status" => "accepted"}) do
+          if fresh_doc.review_mode != "review" and socket.assigns.role in [:author, :editor] and
+               ann.kind in ["definition", "revision"] do
+            case Annotations.review(user, fresh_doc, ann, %{"status" => "accepted"}) do
               {:ok, accepted} -> accepted
               _ -> ann
             end
@@ -153,7 +157,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
         ann = Alexandria.Repo.preload(ann, [:author, :reviewer])
         broadcast_annotations(socket.assigns.topic, doc.id)
-        {:reply, %{ok: true, annotation: serialize_annotation(ann)}, socket}
+        {:reply, %{ok: true, annotation: serialize_annotation(ann)}, assign(socket, :doc, fresh_doc)}
 
       {:error, :forbidden} ->
         {:reply, %{ok: false, error: "Not authorized to comment."}, socket}

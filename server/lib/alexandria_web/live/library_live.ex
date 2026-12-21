@@ -45,7 +45,7 @@ defmodule AlexandriaWeb.LibraryLive do
       <div>
         <h1 class="page-title">Document Library</h1>
         <p class="page-subtitle">
-          Validated semantic XML proposals, designs, and reports rendered as immutable snapshots.
+          Collaborative documents, diagrams, and interactive reports.
         </p>
       </div>
       <%= if @current_user do %>
@@ -91,7 +91,7 @@ defmodule AlexandriaWeb.LibraryLive do
         <h3>No documents match yet</h3>
         <p>
           <%= if @current_user do %>
-            Publish your first semantic XML document via the web editor, HTTP API, or CLI.
+            Create your first document, import XML, or upload an interactive HTML report.
           <% else %>
             Sign in to view your private documents or publish new ones.
           <% end %>

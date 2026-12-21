@@ -462,8 +462,14 @@
     const fragment = ydoc.getXmlFragment('content');
     if (isDocEffectivelyEmpty(fragment)) {
       if (!canEdit && syncStatus === 'synced') {
-        syncTitleFromMap();
-        return;
+        // Server Y.Doc hasn't been seeded by an editor yet — disconnect the
+        // read-only sync provider and render the immutable published AST locally
+        // so viewers never see a blank document (and never emit forbidden frames).
+        phoenixProvider?.destroy();
+        phoenixProvider = null;
+        phoenixSocket?.disconnect();
+        phoenixSocket = null;
+        syncStatus = 'local';
       }
       const pmDoc = astToProseMirror(config.initialAst);
       editor.commands.setContent(pmDoc, { emitUpdate: false });
@@ -477,9 +483,14 @@
 
   function syncTitleFromMap() {
     if (!metaMap) return;
-    const nextTitle = typeof metaMap.get('title') === 'string' ? (metaMap.get('title') as string) : '';
+    const nextTitle =
+      typeof metaMap.get('title') === 'string'
+        ? (metaMap.get('title') as string)
+        : (config.initialAst.title || '');
     const nextSub =
-      typeof metaMap.get('subtitle') === 'string' ? (metaMap.get('subtitle') as string) : '';
+      typeof metaMap.get('subtitle') === 'string'
+        ? (metaMap.get('subtitle') as string)
+        : (config.initialAst.subtitle ?? '');
     if (document.activeElement !== titleEl) {
       docTitle = nextTitle;
     }

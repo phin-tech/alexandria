@@ -1,7 +1,6 @@
 defmodule Alexandria.Collaboration.DocumentDraft do
   @moduledoc """
-  Persisted collaborative working draft for a document, backing the live
-  `Grove.Tree` CRDT session.
+  Persisted Yjs snapshot backing the live `Alexandria.YDocRoom` (`y_ex`) room.
   """
 
   use Ecto.Schema

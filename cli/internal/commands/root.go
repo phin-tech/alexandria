@@ -80,7 +80,6 @@ func NewRootCmd() *cobra.Command {
 		newAnnotateCmd(state),
 		newReviewCmd(state),
 		newIncorporateCmd(state),
-		newDraftCmd(state),
 		newRegisterCmd(state),
 		newLoginCmd(state),
 		newTokenCmd(state),

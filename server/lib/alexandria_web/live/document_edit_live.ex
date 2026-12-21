@@ -19,7 +19,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
     router: AlexandriaWeb.Router,
     statics: AlexandriaWeb.static_paths()
 
-  alias Alexandria.{Annotations, Collaboration, Documents}
+  alias Alexandria.{Annotations, Documents, YDoc}
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -32,7 +32,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
         ast = load_ast(doc, version)
         pub_id = Documents.public_id(doc)
         annotations = serialized_annotations(doc)
-        topic = Collaboration.topic(doc)
+        topic = YDoc.topic(doc)
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)

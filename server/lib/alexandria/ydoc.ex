@@ -10,6 +10,9 @@ defmodule Alexandria.YDoc do
   def max_frame_bytes, do: YDocRoom.max_frame_bytes()
   def compact_threshold, do: YDocRoom.compact_threshold()
 
+  def topic(%Document{id: doc_id}), do: "doc:#{doc_id}:annotations"
+  def topic(doc_id) when is_binary(doc_id), do: "doc:#{doc_id}:annotations"
+
   def ensure_room(%Document{id: doc_id}), do: ensure_room(doc_id)
 
   def ensure_room(doc_id) when is_binary(doc_id) do

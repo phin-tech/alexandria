@@ -38,7 +38,6 @@ defmodule Alexandria.MixProject do
       {:pbkdf2_elixir, "~> 2.2"},
       {:assent, "~> 0.3"},
       {:anubis_mcp, "~> 2.2"},
-      {:grove, "~> 0.2.0"},
       {:y_ex, "~> 0.15.0"}
     ]
   end

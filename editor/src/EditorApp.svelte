@@ -77,8 +77,13 @@
       showToast('Publish v1 first to upload images.', { error: true });
       return;
     }
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-      showToast('Only PNG, JPEG, WebP, and GIF images are supported.', { error: true });
+    const lowerName = file.name.toLowerCase();
+    const isAllowed =
+      ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/svg+xml'].includes(file.type) ||
+      lowerName.endsWith('.excalidraw') ||
+      lowerName.endsWith('.svg');
+    if (!isAllowed) {
+      showToast('Supported files: PNG, JPEG, WebP, GIF, SVG, and .excalidraw.', { error: true });
       return;
     }
     try {
@@ -970,7 +975,12 @@
     const onDrop = (e: DragEvent) => {
       if (!canEdit) return;
       const files = Array.from(e.dataTransfer?.files ?? []);
-      const imgFile = files.find((f) => f.type.startsWith('image/'));
+      const imgFile = files.find(
+        (f) =>
+          f.type.startsWith('image/') ||
+          f.name.toLowerCase().endsWith('.excalidraw') ||
+          f.name.toLowerCase().endsWith('.svg'),
+      );
       if (imgFile) {
         e.preventDefault();
         void uploadAndInsertImage(imgFile);
@@ -1229,7 +1239,7 @@
       <input
         bind:this={imageInputEl}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif"
+        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.svg,.excalidraw"
         hidden
         onchange={(e) => {
           const input = e.currentTarget as HTMLInputElement;

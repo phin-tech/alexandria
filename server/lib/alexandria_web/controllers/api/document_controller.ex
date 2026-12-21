@@ -5,7 +5,7 @@ defmodule AlexandriaWeb.API.DocumentController do
   alias Alexandria.Documents
   alias Alexandria.Publishing
   alias Alexandria.Renderer
-  alias Alexandria.XML.Validator
+  alias Alexandria.XML.{SvgSanitizer, Validator}
   alias AlexandriaWeb.API.Presenters
 
   @rendered_csp "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: http:; frame-ancestors 'self'"
@@ -300,6 +300,7 @@ defmodule AlexandriaWeb.API.DocumentController do
         ".jpeg" -> "image/jpeg"
         ".webp" -> "image/webp"
         ".gif" -> "image/gif"
+        ".svg" -> "image/svg+xml"
         _ -> nil
       end
 
@@ -482,8 +483,8 @@ defmodule AlexandriaWeb.API.DocumentController do
     case Documents.authorize_role(conn.assigns[:current_user], id, :edit) do
       {:ok, doc, _role} ->
         case Map.get(params, "file") do
-          %Plug.Upload{path: path, content_type: ct} ->
-            handle_image_upload(conn, doc, path, ct)
+          %Plug.Upload{path: path, content_type: ct, filename: filename} ->
+            handle_image_upload(conn, doc, path, ct, filename)
 
           _ ->
             conn
@@ -514,16 +515,37 @@ defmodule AlexandriaWeb.API.DocumentController do
     end
   end
 
-  defp handle_image_upload(conn, doc, path, content_type) do
-    ext = Map.get(@allowed_image_types, content_type)
+  defp handle_image_upload(conn, doc, path, content_type, filename) do
+    lower_name = String.downcase(filename || "")
 
     cond do
-      is_nil(ext) ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{error: "unsupported_media_type", message: "Only PNG, JPEG, WebP, and GIF images are allowed"})
+      String.ends_with?(lower_name, ".excalidraw") ->
+        bytes = File.read!(path)
 
-      true ->
+        case SvgSanitizer.excalidraw_to_svg(bytes) do
+          {:ok, svg} ->
+            store_uploaded_asset(conn, doc, svg, "svg", "image/svg+xml")
+
+          {:error, reason} ->
+            conn
+            |> put_status(:unprocessable_entity)
+            |> json(%{error: "invalid_excalidraw", message: "Could not convert Excalidraw file: #{reason}"})
+        end
+
+      content_type == "image/svg+xml" or String.ends_with?(lower_name, ".svg") ->
+        bytes = File.read!(path)
+
+        case SvgSanitizer.sanitize_svg(bytes) do
+          {:ok, clean_svg} ->
+            store_uploaded_asset(conn, doc, clean_svg, "svg", "image/svg+xml")
+
+          {:error, reason} ->
+            conn
+            |> put_status(:unprocessable_entity)
+            |> json(%{error: "invalid_svg", message: "SVG rejected: #{reason}"})
+        end
+
+      ext = Map.get(@allowed_image_types, content_type) ->
         bytes = File.read!(path)
 
         if byte_size(bytes) > @max_upload_bytes do
@@ -531,28 +553,40 @@ defmodule AlexandriaWeb.API.DocumentController do
           |> put_status(:request_entity_too_large)
           |> json(%{error: "file_too_large", message: "Images must be 10 MiB or smaller"})
         else
-          name = "img-#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.#{ext}"
-          storage_key = "documents/#{doc.id}/assets/#{name}"
-
-          case Alexandria.Storage.put(storage_key, bytes) do
-            :ok ->
-              pub_id = Documents.public_id(doc)
-
-              conn
-              |> put_status(:created)
-              |> json(%{
-                name: name,
-                content_type: content_type,
-                byte_size: byte_size(bytes),
-                url: "/api/v1/documents/#{pub_id}/assets/#{name}"
-              })
-
-            {:error, reason} ->
-              conn
-              |> put_status(:internal_server_error)
-              |> json(%{error: "storage_error", message: inspect(reason)})
-          end
+          store_uploaded_asset(conn, doc, bytes, ext, content_type)
         end
+
+      true ->
+        conn
+        |> put_status(:unprocessable_entity)
+        |> json(%{
+          error: "unsupported_media_type",
+          message: "Only PNG, JPEG, WebP, GIF, SVG, and .excalidraw files are allowed"
+        })
+    end
+  end
+
+  defp store_uploaded_asset(conn, doc, bytes, ext, content_type) do
+    name = "img-#{Base.encode16(:crypto.strong_rand_bytes(8), case: :lower)}.#{ext}"
+    storage_key = "documents/#{doc.id}/assets/#{name}"
+
+    case Alexandria.Storage.put(storage_key, bytes) do
+      :ok ->
+        pub_id = Documents.public_id(doc)
+
+        conn
+        |> put_status(:created)
+        |> json(%{
+          name: name,
+          content_type: content_type,
+          byte_size: byte_size(bytes),
+          url: "/api/v1/documents/#{pub_id}/assets/#{name}"
+        })
+
+      {:error, reason} ->
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "storage_error", message: inspect(reason)})
     end
   end
 
@@ -567,6 +601,7 @@ defmodule AlexandriaWeb.API.DocumentController do
           ".jpeg" -> "image/jpeg"
           ".webp" -> "image/webp"
           ".gif" -> "image/gif"
+          ".svg" -> "image/svg+xml"
           _ -> "application/octet-stream"
         end
 

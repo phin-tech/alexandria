@@ -160,11 +160,22 @@ const SLASH_ITEMS: SlashCommandItem[] = [
     },
   },
   {
+    id: 'excalidraw',
+    label: 'Excalidraw',
+    description: 'Embed a .excalidraw or SVG diagram export',
+    icon: '✎',
+    keywords: ['excalidraw', 'sketch', 'whiteboard', 'drawing', 'svg'],
+    command: ({ editor, range }) => {
+      editor.chain().focus().deleteRange(range).run();
+      window.dispatchEvent(new CustomEvent('alexandria-pick-image', { detail: { excalidraw: true } }));
+    },
+  },
+  {
     id: 'image',
     label: 'Image',
-    description: 'Upload and embed PNG, JPEG, WebP, or GIF',
+    description: 'Upload PNG, JPEG, WebP, GIF, or SVG',
     icon: '🖼',
-    keywords: ['image', 'img', 'photo', 'picture', 'screenshot', 'upload'],
+    keywords: ['image', 'img', 'photo', 'picture', 'screenshot', 'upload', 'svg'],
     command: ({ editor, range }) => {
       editor.chain().focus().deleteRange(range).run();
       window.dispatchEvent(new CustomEvent('alexandria-pick-image'));

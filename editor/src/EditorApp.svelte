@@ -131,6 +131,79 @@
     return map;
   });
 
+  // Glossary lookup for <term> hover tooltips (from accepted/revised definition annotations + AST definition blocks)
+  type GlossaryEntry = { term: string; body: string; source: 'definition' | 'accepted' };
+  let hoveredTerm: { term: string; body: string; source: 'definition' | 'accepted'; x: number; y: number } | null =
+    $state(null);
+
+  function flattenInlineText(inlines: unknown): string {
+    if (!Array.isArray(inlines)) return '';
+    return inlines
+      .map((item) => {
+        if (!item || typeof item !== 'object') return '';
+        const node = item as { text?: string; children?: unknown };
+        if (typeof node.text === 'string') return node.text;
+        return flattenInlineText(node.children);
+      })
+      .join('');
+  }
+
+  function collectAstDefinitions(blocks: unknown, byRef: Map<string, GlossaryEntry>, byTerm: Map<string, GlossaryEntry>) {
+    if (!Array.isArray(blocks)) return;
+    for (const raw of blocks) {
+      if (!raw || typeof raw !== 'object') continue;
+      const blk = raw as { type?: string; id?: string; term?: string; meaning?: unknown; children?: unknown };
+      if (blk.type === 'definition' && blk.term) {
+        const entry: GlossaryEntry = {
+          term: blk.term,
+          body: flattenInlineText(blk.meaning),
+          source: 'definition',
+        };
+        if (blk.id) byRef.set(blk.id, entry);
+        byTerm.set(blk.term.trim().toLowerCase(), entry);
+      }
+      if (Array.isArray(blk.children)) {
+        collectAstDefinitions(blk.children, byRef, byTerm);
+      }
+    }
+  }
+
+  const glossaryLookup = $derived.by(() => {
+    const byRef = new Map<string, GlossaryEntry>();
+    const byTerm = new Map<string, GlossaryEntry>();
+    collectAstDefinitions(config.initialAst.sections, byRef, byTerm);
+    for (const ann of annotations) {
+      if (ann.kind !== 'definition' || !ann.term) continue;
+      if (ann.status !== 'accepted' && ann.status !== 'revised') continue;
+      const entry: GlossaryEntry = {
+        term: ann.term,
+        body: ann.body,
+        source: 'accepted',
+      };
+      byRef.set(ann.id, entry);
+      byTerm.set(ann.term.trim().toLowerCase(), entry);
+    }
+    return { byRef, byTerm };
+  });
+
+  function resolveGlossaryForEl(termEl: HTMLElement): GlossaryEntry | null {
+    const ref = termEl.getAttribute('data-term-ref');
+    if (ref && glossaryLookup.byRef.has(ref)) {
+      return glossaryLookup.byRef.get(ref) ?? null;
+    }
+    const label = (termEl.textContent ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (label && glossaryLookup.byTerm.has(label)) {
+      return glossaryLookup.byTerm.get(label) ?? null;
+    }
+    if (ref) {
+      const normalizedRef = ref.replace(/^def-/, '').replace(/-/g, ' ').trim().toLowerCase();
+      if (normalizedRef && glossaryLookup.byTerm.has(normalizedRef)) {
+        return glossaryLookup.byTerm.get(normalizedRef) ?? null;
+      }
+    }
+    return null;
+  }
+
   function showToast(message: string, opts?: { url?: string; error?: boolean }) {
     if (toastTimer) clearTimeout(toastTimer);
     toast = { message, url: opts?.url, error: opts?.error };
@@ -743,9 +816,37 @@
     });
 
     const onResize = () => scheduleLayoutCards();
+    const onTermOver = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const termEl = target?.closest?.('.editor-term') as HTMLElement | null;
+      if (!termEl) return;
+      const entry = resolveGlossaryForEl(termEl);
+      if (!entry) return;
+      const rect = termEl.getBoundingClientRect();
+      hoveredTerm = {
+        ...entry,
+        x: Math.max(16, Math.min(window.innerWidth - 316, rect.left + rect.width / 2 - 150)),
+        y: Math.max(16, rect.top - 10),
+      };
+    };
+    const onTermOut = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('.editor-term')) {
+        hoveredTerm = null;
+      }
+    };
+    const onScroll = () => {
+      if (hoveredTerm) hoveredTerm = null;
+    };
     window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    mountEl?.addEventListener('mouseover', onTermOver);
+    mountEl?.addEventListener('mouseout', onTermOut);
     return () => {
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll);
+      mountEl?.removeEventListener('mouseover', onTermOver);
+      mountEl?.removeEventListener('mouseout', onTermOut);
     };
   });
 
@@ -1065,6 +1166,10 @@
               </span>
             </div>
 
+            {#if thread.kind === 'definition' && thread.term}
+              <div class="ax-comment-term">{thread.term}</div>
+            {/if}
+
             {#if thread.anchor_quote}
               <blockquote class="ax-comment-quote">“{thread.anchor_quote}”</blockquote>
             {/if}
@@ -1175,6 +1280,20 @@
       </aside>
     {/if}
   </main>
+
+  {#if hoveredTerm}
+    <div
+      class="ax-term-tooltip"
+      role="tooltip"
+      style={`left: ${hoveredTerm.x}px; top: ${hoveredTerm.y}px;`}
+    >
+      <div class="ax-term-tooltip-head">
+        <strong>{hoveredTerm.term}</strong>
+        <span>{hoveredTerm.source === 'accepted' ? 'Accepted definition' : 'Definition'}</span>
+      </div>
+      <p>{hoveredTerm.body}</p>
+    </div>
+  {/if}
 
   {#if toast}
     <div class={['ax-toast', toast.error && 'is-error']} role="status" aria-live="polite">

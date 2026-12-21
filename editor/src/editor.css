@@ -1358,6 +1358,56 @@
   border-color: var(--accent);
 }
 
+.ax-comment-term {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin: 0.25rem 0 0.1rem;
+}
+
+.ax-term-tooltip {
+  position: fixed;
+  z-index: 95;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  transform: translateY(-100%);
+  padding: 0.65rem 0.8rem;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-popover);
+  pointer-events: none;
+  font-family: var(--font-sans);
+}
+
+.ax-term-tooltip-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.ax-term-tooltip-head strong {
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.ax-term-tooltip-head span {
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.ax-term-tooltip p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
 .ax-kind-select {
   font-family: inherit;
   font-size: 0.72rem;

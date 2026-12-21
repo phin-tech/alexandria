@@ -21,7 +21,7 @@ RUN npm --prefix renderer run build \
   && npm --prefix renderer prune --omit=dev
 
 # --- Stage 2: Build Elixir release ---
-FROM hexpm/elixir:1.18.3-erlang-27.3.3-debian-bookworm-20250428-slim AS builder
+FROM hexpm/elixir:1.20.2-erlang-29.0.4-debian-trixie-20260713-slim AS builder
 
 ENV MIX_ENV=prod
 
@@ -47,7 +47,7 @@ COPY --from=frontend /src/server/priv/static/editor priv/static/editor
 RUN mix compile && mix release
 
 # --- Stage 3: Minimal runtime image ---
-FROM debian:bookworm-slim AS runtime
+FROM debian:trixie-slim AS runtime
 
 RUN apt-get update -y && apt-get install -y --no-install-recommends \
       libstdc++6 openssl libncurses6 locales ca-certificates tini \

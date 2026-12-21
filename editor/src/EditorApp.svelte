@@ -714,6 +714,11 @@
   }
 
   function selectThread(id: string) {
+    // Allow users to highlight & copy text inside comment/agent replies without collapsing the card.
+    const sel = typeof window !== 'undefined' ? window.getSelection() : null;
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+      return;
+    }
     activeAnnotationId = activeAnnotationId === id ? null : id;
     if (activeAnnotationId !== id) {
       replyOpenFor = null;
@@ -1550,12 +1555,30 @@
 
             {#if isExpanded}
               {#if threadReplies.length > 0}
-                <div class="ax-comment-replies">
+                <div
+                  class="ax-comment-replies"
+                  role="presentation"
+                  onclick={(e) => e.stopPropagation()}
+                  onkeydown={(e) => e.stopPropagation()}
+                >
                   {#each threadReplies as reply (reply.id)}
                     <div class="ax-comment-reply">
-                      <span class="ax-comment-author">
-                        {reply.author_label ?? reply.origin_label ?? 'Reviewer'}
-                      </span>
+                      <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;">
+                        <span class="ax-comment-author">
+                          {reply.author_label ?? reply.origin_label ?? 'Reviewer'}
+                        </span>
+                        <button
+                          type="button"
+                          class="ax-mini-btn"
+                          style="padding:0.08rem 0.35rem;font-size:0.7rem;"
+                          title="Copy reply text"
+                          onclick={() => {
+                            void navigator.clipboard?.writeText(reply.body).then(() => showToast('Copied'));
+                          }}
+                        >
+                          Copy
+                        </button>
+                      </div>
                       <p class="ax-comment-body">{reply.body}</p>
                     </div>
                   {/each}

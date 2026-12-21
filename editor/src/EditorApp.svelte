@@ -112,6 +112,31 @@
   let cardOffsets: Record<string, number> = $state({});
   let railMinHeight = $state(160);
 
+  // Theme mode synced with window.AlexandriaTheme
+  let themeMode: 'system' | 'light' | 'dark' = $state('system');
+  const THEME_ICONS: Record<'system' | 'light' | 'dark', string> = {
+    system: '◐',
+    light: '☀',
+    dark: '☾',
+  };
+  const THEME_LABELS: Record<'system' | 'light' | 'dark', string> = {
+    system: 'System',
+    light: 'Light',
+    dark: 'Dark',
+  };
+
+  function cycleTheme() {
+    const api = (window as unknown as { AlexandriaTheme?: { cycle: () => 'system' | 'light' | 'dark' } }).AlexandriaTheme;
+    if (api) {
+      themeMode = api.cycle();
+    } else {
+      const order: Array<'system' | 'light' | 'dark'> = ['system', 'light', 'dark'];
+      themeMode = order[(order.indexOf(themeMode) + 1) % order.length]!;
+      if (themeMode === 'system') delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = themeMode;
+    }
+  }
+
   // Non-reactive runtime references
   let editor: Editor | null = null;
   let ydoc: Y.Doc | null = null;
@@ -881,11 +906,21 @@
     const onScroll = () => {
       if (hoveredTerm) hoveredTerm = null;
     };
+    const themeApi = (window as unknown as { AlexandriaTheme?: { get: () => 'system' | 'light' | 'dark' } }).AlexandriaTheme;
+    if (themeApi) themeMode = themeApi.get();
+    const onThemeChange = (e: Event) => {
+      const detail = (e as CustomEvent<'system' | 'light' | 'dark'>).detail;
+      if (detail === 'system' || detail === 'light' || detail === 'dark') {
+        themeMode = detail;
+      }
+    };
+    window.addEventListener('alexandria-theme-change', onThemeChange);
     window.addEventListener('resize', onResize);
     window.addEventListener('scroll', onScroll, { passive: true });
     mountEl?.addEventListener('mouseover', onTermOver);
     mountEl?.addEventListener('mouseout', onTermOut);
     return () => {
+      window.removeEventListener('alexandria-theme-change', onThemeChange);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll);
       mountEl?.removeEventListener('mouseover', onTermOver);
@@ -986,6 +1021,16 @@
       {#if config.manageUrl}
         <a class="ax-topbar-link" href={config.manageUrl}>Manage →</a>
       {/if}
+
+      <button
+        type="button"
+        class="ax-icon-btn ax-theme-btn"
+        title="Theme: {THEME_LABELS[themeMode]} (click to switch)"
+        aria-label="Theme: {THEME_LABELS[themeMode]}"
+        onclick={cycleTheme}
+      >
+        {THEME_ICONS[themeMode]}
+      </button>
     </div>
   </header>
 

@@ -396,6 +396,7 @@ defmodule AlexandriaWeb.DocumentLive do
           <a href={~p"/documents/#{@pub_id}/manage"} class="btn btn-sm">
             Manage →
           </a>
+          <button type="button" class="theme-toggle" data-theme-toggle title="Theme: System" aria-label="Switch theme">◐</button>
         </div>
       </div>
     </nav>

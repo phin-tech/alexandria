@@ -61,8 +61,53 @@
   text-rendering: optimizeLegibility;
 }
 
+:root[data-theme="dark"] .ax-editor-root {
+  --bg: #141312;
+  --surface: #1d1b19;
+  --surface-subtle: #25221f;
+  --ink: #eceae4;
+  --ink-secondary: #cdc8bf;
+  --ink-muted: #9a938a;
+  --border: #322e29;
+  --border-strong: #49433c;
+  --accent: #7aa2ff;
+  --accent-soft: #1a243d;
+  --accent-ink: #b9ceff;
+  --plain-bg: #192116;
+  --plain-border: #84cc16;
+  --plain-accent: #bef264;
+  --tech-bg: #171e2b;
+  --tech-border: #60a5fa;
+  --tech-accent: #93c5fd;
+  --code-bg: #1a1816;
+  --code-header: #262320;
+  --code-ink: #ebe8e1;
+  --inline-code-bg: #2a2622;
+  --note-accent: #60a5fa;
+  --note-bg: #172133;
+  --tip-accent: #4ade80;
+  --tip-bg: #14261c;
+  --warning-accent: #fbbf24;
+  --warning-bg: #2a2112;
+  --caution-accent: #f87171;
+  --caution-bg: #2d1717;
+  --important-accent: #a78bfa;
+  --important-bg: #221a36;
+  --chart-1: #60a5fa;
+  --chart-grid: #322e29;
+  --chart-axis: #78716c;
+  --mermaid-bg: #1d1b19;
+  --mermaid-fg: #eceae4;
+  --mermaid-line: #78716c;
+  --mermaid-accent: #7aa2ff;
+  --mermaid-muted: #9a938a;
+  --mermaid-surface: #25221f;
+  --mermaid-border: #49433c;
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
 @media (prefers-color-scheme: dark) {
-  .ax-editor-root {
+  :root:not([data-theme="light"]) .ax-editor-root {
     --bg: #141312;
     --surface: #1d1b19;
     --surface-subtle: #25221f;
@@ -522,19 +567,31 @@
 .hljs-title,
 .hljs-section,
 .hljs-name { color: #1d4ed8; }
+:root[data-theme="dark"] .hljs-keyword,
+:root[data-theme="dark"] .hljs-selector-tag,
+:root[data-theme="dark"] .hljs-subst { color: #c4b5fd; }
+:root[data-theme="dark"] .hljs-string,
+:root[data-theme="dark"] .hljs-attr,
+:root[data-theme="dark"] .hljs-addition { color: #86efac; }
+:root[data-theme="dark"] .hljs-number,
+:root[data-theme="dark"] .hljs-literal,
+:root[data-theme="dark"] .hljs-variable { color: #fcd34d; }
+:root[data-theme="dark"] .hljs-title,
+:root[data-theme="dark"] .hljs-section,
+:root[data-theme="dark"] .hljs-name { color: #93c5fd; }
 @media (prefers-color-scheme: dark) {
-  .hljs-keyword,
-  .hljs-selector-tag,
-  .hljs-subst { color: #c4b5fd; }
-  .hljs-string,
-  .hljs-attr,
-  .hljs-addition { color: #86efac; }
-  .hljs-number,
-  .hljs-literal,
-  .hljs-variable { color: #fcd34d; }
-  .hljs-title,
-  .hljs-section,
-  .hljs-name { color: #93c5fd; }
+  :root:not([data-theme="light"]) .hljs-keyword,
+  :root:not([data-theme="light"]) .hljs-selector-tag,
+  :root:not([data-theme="light"]) .hljs-subst { color: #c4b5fd; }
+  :root:not([data-theme="light"]) .hljs-string,
+  :root:not([data-theme="light"]) .hljs-attr,
+  :root:not([data-theme="light"]) .hljs-addition { color: #86efac; }
+  :root:not([data-theme="light"]) .hljs-number,
+  :root:not([data-theme="light"]) .hljs-literal,
+  :root:not([data-theme="light"]) .hljs-variable { color: #fcd34d; }
+  :root:not([data-theme="light"]) .hljs-title,
+  :root:not([data-theme="light"]) .hljs-section,
+  :root:not([data-theme="light"]) .hljs-name { color: #93c5fd; }
 }
 
 /* ── Custom Inline Marks: Cite & Term ───────────────────────────────────── */
@@ -1083,8 +1140,20 @@
   font-family: var(--font-sans);
 }
 
+:root[data-theme="dark"] .slash-menu {
+  --bg: #141312;
+  --surface: #1d1b19;
+  --ink: #eceae4;
+  --ink-secondary: #cdc8bf;
+  --ink-muted: #9a938a;
+  --border: #322e29;
+  --border-strong: #49433c;
+  --accent-soft: #1a243d;
+  --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
 @media (prefers-color-scheme: dark) {
-  .slash-menu {
+  :root:not([data-theme="light"]) .slash-menu {
     --bg: #141312;
     --surface: #1d1b19;
     --ink: #eceae4;
@@ -1183,13 +1252,23 @@
   border-bottom-color: #d97706;
 }
 
+:root[data-theme="dark"] .alexandria-comment-highlight {
+  background: rgba(251, 191, 36, 0.2);
+  border-bottom-color: rgba(251, 191, 36, 0.55);
+}
+:root[data-theme="dark"] .alexandria-comment-highlight.is-active,
+:root[data-theme="dark"] .alexandria-comment-highlight:hover {
+  background: rgba(251, 191, 36, 0.35);
+  border-bottom-color: #fbbf24;
+}
+
 @media (prefers-color-scheme: dark) {
-  .alexandria-comment-highlight {
+  :root:not([data-theme="light"]) .alexandria-comment-highlight {
     background: rgba(251, 191, 36, 0.2);
     border-bottom-color: rgba(251, 191, 36, 0.55);
   }
-  .alexandria-comment-highlight.is-active,
-  .alexandria-comment-highlight:hover {
+  :root:not([data-theme="light"]) .alexandria-comment-highlight.is-active,
+  :root:not([data-theme="light"]) .alexandria-comment-highlight:hover {
     background: rgba(251, 191, 36, 0.35);
     border-bottom-color: #fbbf24;
   }

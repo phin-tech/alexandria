@@ -3,7 +3,7 @@ defmodule AlexandriaWeb do
   Entrypoint for defining web interface modules (controllers, LiveViews, components).
   """
 
-  def static_paths, do: ~w(app.css app.js favicon.ico robots.txt)
+  def static_paths, do: ~w(app.css app.js theme.js favicon.ico robots.txt)
 
   def router do
     quote do

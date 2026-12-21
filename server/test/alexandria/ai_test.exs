@@ -14,7 +14,7 @@ defmodule Alexandria.AITest do
   end
 
   test "validates supported popular providers and base URLs" do
-    for id <- ~w(anthropic openai google openrouter groq xai mistral deepseek ollama lmstudio vllm openai_compat) do
+    for id <- ~w(anthropic openai google openrouter fireworks_ai groq xai mistral deepseek ollama lmstudio vllm openai_compat) do
       assert AI.valid_provider?(id)
     end
 
@@ -34,6 +34,9 @@ defmodule Alexandria.AITest do
     gemini = AI.build_model(%{provider: "google", model: "gemini-2.5-flash", base_url: nil})
     assert gemini.provider == :google
     assert gemini.id == "gemini-2.5-flash"
+
+    fw = AI.build_model(%{provider: "fireworks_ai", model: "accounts/fireworks/models/llama-v3p3-70b-instruct", base_url: nil})
+    assert fw.provider == :fireworks_ai
 
     custom = AI.build_model(%{provider: "openai_compat", model: "my-model", base_url: "http://localhost:8000/v1/chat/completions"})
     assert custom.provider == :openai

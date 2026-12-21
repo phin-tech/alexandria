@@ -37,6 +37,7 @@ defmodule Alexandria.AI do
     %{id: "openai", atom: :openai, label: "OpenAI", default_model: "gpt-4o-mini", needs_key: true, needs_url: false, default_url: nil},
     %{id: "google", atom: :google, label: "Google (Gemini)", default_model: "gemini-2.5-flash", needs_key: true, needs_url: false, default_url: nil},
     %{id: "openrouter", atom: :openrouter, label: "OpenRouter", default_model: "anthropic/claude-sonnet-4", needs_key: true, needs_url: false, default_url: nil},
+    %{id: "fireworks_ai", atom: :fireworks_ai, label: "Fireworks AI", default_model: "accounts/fireworks/models/llama-v3p3-70b-instruct", needs_key: true, needs_url: false, default_url: nil},
     %{id: "groq", atom: :groq, label: "Groq", default_model: "llama-3.3-70b-versatile", needs_key: true, needs_url: false, default_url: nil},
     %{id: "xai", atom: :xai, label: "xAI (Grok)", default_model: "grok-3-mini", needs_key: true, needs_url: false, default_url: nil},
     %{id: "mistral", atom: :mistral, label: "Mistral", default_model: "mistral-small-latest", needs_key: true, needs_url: false, default_url: nil},

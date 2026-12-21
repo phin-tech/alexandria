@@ -235,7 +235,7 @@ defmodule AlexandriaWeb.AiSettingsLive do
       <div>
         <h1 class="page-title">AI &amp; Local Agents</h1>
         <p class="page-subtitle">
-          Powered by <code>req_llm</code> — native support for Anthropic, OpenAI, Google Gemini, OpenRouter, Groq, xAI, Mistral, DeepSeek, Ollama, LM Studio, vLLM, and custom OpenAI-compatible servers.
+          Powered by <code>req_llm</code> — native support for Anthropic, OpenAI, Google Gemini, OpenRouter, Fireworks AI, Groq, xAI, Mistral, DeepSeek, Ollama, LM Studio, vLLM, and custom OpenAI-compatible servers.
         </p>
       </div>
       <div class="button-row">

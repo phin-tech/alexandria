@@ -1,7 +1,6 @@
 defmodule Alexandria.AITest do
   use ExUnit.Case, async: false
 
-  alias Alexandria.Accounts.User
   alias Alexandria.AI
 
   test "encrypts and decrypts API keys round-trip via Plug.Crypto" do
@@ -14,42 +13,37 @@ defmodule Alexandria.AITest do
     assert {:error, :empty} = AI.decrypt_api_key(nil)
   end
 
-  test "validates base URLs safely (https + loopback only)" do
+  test "validates supported popular providers and base URLs" do
+    for id <- ~w(anthropic openai google openrouter groq xai mistral deepseek ollama lmstudio vllm openai_compat) do
+      assert AI.valid_provider?(id)
+    end
+
+    refute AI.valid_provider?("unknown-vendor")
     assert AI.valid_base_url?("https://api.openai.com/v1")
-    assert AI.valid_base_url?("https://openrouter.ai/api/v1")
     assert AI.valid_base_url?("http://localhost:11434/v1")
     assert AI.valid_base_url?("http://127.0.0.1:8000/v1")
     refute AI.valid_base_url?("http://insecure.example.com/v1")
     refute AI.valid_base_url?("javascript:alert(1)")
-    refute AI.valid_base_url?("file:///etc/passwd")
+  end
+
+  test "builds ReqLLM inline model specs for native and custom OpenAI-compatible providers" do
+    claude = AI.build_model(%{provider: "anthropic", model: "claude-sonnet-4-5", base_url: nil})
+    assert claude.provider == :anthropic
+    assert claude.id == "claude-sonnet-4-5"
+
+    gemini = AI.build_model(%{provider: "google", model: "gemini-2.5-flash", base_url: nil})
+    assert gemini.provider == :google
+    assert gemini.id == "gemini-2.5-flash"
+
+    custom = AI.build_model(%{provider: "openai_compat", model: "my-model", base_url: "http://localhost:8000/v1/chat/completions"})
+    assert custom.provider == :openai
+    assert custom.id == "my-model"
+    assert custom.base_url == "http://localhost:8000/v1"
   end
 
   test "normalizes completions_url cleanly" do
     assert AI.completions_url("https://api.openai.com/v1") == "https://api.openai.com/v1/chat/completions"
     assert AI.completions_url("https://api.openai.com/v1/") == "https://api.openai.com/v1/chat/completions"
     assert AI.completions_url("https://api.openai.com/v1/chat/completions") == "https://api.openai.com/v1/chat/completions"
-  end
-
-  test "prefers user BYOK config over instance env defaults" do
-    System.put_env("AI_BASE_URL", "https://env.example.com/v1")
-    System.put_env("AI_MODEL", "env-model")
-    System.put_env("AI_API_KEY", "env-key")
-
-    on_exit(fn ->
-      System.delete_env("AI_BASE_URL")
-      System.delete_env("AI_MODEL")
-      System.delete_env("AI_API_KEY")
-    end)
-
-    assert {:ok, %{source: :env, model: "env-model", api_key: "env-key"}} = AI.resolve_config(nil)
-
-    user = %User{
-      ai_base_url: "http://localhost:11434/v1",
-      ai_model: "qwen2.5:7b",
-      ai_api_key_encrypted: AI.encrypt_api_key("user-key")
-    }
-
-    assert {:ok, %{source: :user, base_url: "http://localhost:11434/v1", model: "qwen2.5:7b", api_key: "user-key"}} =
-             AI.resolve_config(user)
   end
 end

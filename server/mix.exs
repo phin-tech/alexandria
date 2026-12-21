@@ -41,7 +41,8 @@ defmodule Alexandria.MixProject do
       {:anubis_mcp, "~> 2.2"},
       {:y_ex, "~> 0.15.0"},
       {:mdex, "~> 0.15"},
-      {:yaml_elixir, "~> 2.13"}
+      {:yaml_elixir, "~> 2.13"},
+      {:req_llm, "~> 1.33"}
     ]
   end
 

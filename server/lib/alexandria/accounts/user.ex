@@ -14,6 +14,7 @@ defmodule Alexandria.Accounts.User do
     field :oidc_subject, :string
     field :email_verified, :boolean, default: false
     field :is_admin, :boolean, default: false
+    field :ai_provider, :string
     field :ai_base_url, :string
     field :ai_model, :string
     field :ai_api_key_encrypted, :string, redact: true
@@ -59,11 +60,27 @@ defmodule Alexandria.Accounts.User do
 
   def ai_settings_changeset(user, attrs) do
     user
-    |> cast(attrs, [:ai_base_url, :ai_model, :ai_api_key_encrypted, :ai_api_key_last4])
+    |> cast(attrs, [:ai_provider, :ai_base_url, :ai_model, :ai_api_key_encrypted, :ai_api_key_last4])
+    |> update_change(:ai_provider, &trim_or_nil/1)
     |> update_change(:ai_base_url, &trim_or_nil/1)
     |> update_change(:ai_model, &trim_or_nil/1)
+    |> validate_ai_provider()
     |> validate_ai_base_url()
     |> validate_length(:ai_model, max: 160)
+  end
+
+  defp validate_ai_provider(changeset) do
+    case get_change(changeset, :ai_provider) do
+      nil ->
+        changeset
+
+      prov ->
+        if Alexandria.AI.valid_provider?(prov) do
+          changeset
+        else
+          add_error(changeset, :ai_provider, "is not a supported provider")
+        end
+    end
   end
 
   defp trim_or_nil(nil), do: nil

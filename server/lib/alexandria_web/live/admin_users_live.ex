@@ -145,7 +145,10 @@ defmodule AlexandriaWeb.AdminUsersLive do
           <span class="mono" style="font-size: 0.8em; color: var(--ink-muted);">(ALLOW_SIGNUPS)</span>.
         </p>
       </div>
-      <a href={~p"/"} class="btn btn-sm">← Library</a>
+      <div class="button-row">
+        <a href={~p"/settings/ai"} class="btn btn-sm">AI Providers</a>
+        <a href={~p"/"} class="btn btn-sm">← Library</a>
+      </div>
     </div>
 
     <div class="panel" style="margin-bottom: 1.5rem;">

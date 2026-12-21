@@ -13,7 +13,7 @@ defmodule Alexandria.Publishing do
   alias Alexandria.Renderer
   alias Alexandria.Repo
   alias Alexandria.Storage
-  alias Alexandria.XML.{Incorporator, Validator}
+  alias Alexandria.XML.{Incorporator, SvgSanitizer, Validator}
 
   @max_asset_bytes 10 * 1024 * 1024
   @allowed_content_types ~w(
@@ -21,6 +21,7 @@ defmodule Alexandria.Publishing do
     image/jpeg
     image/webp
     image/gif
+    image/svg+xml
     text/plain
     text/csv
     text/markdown
@@ -650,6 +651,22 @@ defmodule Alexandria.Publishing do
       effective_ct not in @allowed_content_types ->
         {:error, %{code: "unsupported_asset_type", message: "Asset content type \"#{effective_ct}\" is not allowed", path: "assets", line: nil}}
 
+      effective_ct == "image/svg+xml" ->
+        case SvgSanitizer.sanitize_svg(data) do
+          {:ok, clean_svg} ->
+            {:ok,
+             %{
+               name: clean_name,
+               content_type: effective_ct,
+               byte_size: byte_size(clean_svg),
+               sha256: sha256_hex(clean_svg),
+               data: clean_svg
+             }}
+
+          {:error, reason} ->
+            {:error, %{code: "unsafe_svg", message: "SVG \"#{clean_name}\" rejected: #{reason}", path: "assets", line: nil}}
+        end
+
       true ->
         {:ok,
          %{
@@ -669,6 +686,7 @@ defmodule Alexandria.Publishing do
       ".jpeg" -> "image/jpeg"
       ".webp" -> "image/webp"
       ".gif" -> "image/gif"
+      ".svg" -> "image/svg+xml"
       ".txt" -> "text/plain"
       ".csv" -> "text/csv"
       ".md" -> "text/markdown"

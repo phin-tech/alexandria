@@ -74,4 +74,31 @@ defmodule Alexandria.PublishingTest do
     # Other user cannot publish new version
     assert {:error, :forbidden} = Publishing.publish_version(other, doc2, %{"xml" => v2_xml})
   end
+
+  test "sanitizes uploaded SVG assets and rejects entity declarations", %{owner: owner, xml: xml} do
+    dirty_svg = ~s{<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><script>alert(1)</script><rect x="0" y="0" width="10" height="10" onclick="evil()"/></svg>}
+
+    assert {:ok, %{document: doc, version: v1}} =
+             Publishing.publish_new(owner, %{
+               "xml" => xml,
+               "visibility" => "private",
+               "slug" => "svg-asset-test",
+               "assets" => [%{name: "diagram.svg", content_type: "image/svg+xml", data: dirty_svg}]
+             })
+
+    asset = Documents.get_asset(v1, "diagram.svg")
+    assert asset.content_type == "image/svg+xml"
+    assert {:ok, stored_svg} = Documents.read_artifact(asset.storage_key)
+    refute stored_svg =~ "<script"
+    refute stored_svg =~ "onclick"
+    assert stored_svg =~ "<rect"
+
+    xxe_svg = ~s(<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"><text>&xxe;</text></svg>)
+
+    assert {:error, [%{code: "unsafe_svg"}]} =
+             Publishing.publish_version(owner, doc, %{
+               "xml" => xml,
+               "assets" => [%{name: "bad.svg", content_type: "image/svg+xml", data: xxe_svg}]
+             })
+  end
 end

@@ -462,9 +462,14 @@ defmodule AlexandriaWeb.API.DocumentController do
             serve_doc_upload(conn, doc, asset_name)
 
           asset ->
-            serve_artifact(conn, asset.storage_key, asset.content_type, [
-              {"x-content-type-options", "nosniff"}
-            ])
+            headers =
+              if asset.content_type == "image/svg+xml" do
+                [{"x-content-type-options", "nosniff"}, {"content-security-policy", "default-src 'none'"}]
+              else
+                [{"x-content-type-options", "nosniff"}]
+              end
+
+            serve_artifact(conn, asset.storage_key, asset.content_type, headers)
         end
       end)
     end

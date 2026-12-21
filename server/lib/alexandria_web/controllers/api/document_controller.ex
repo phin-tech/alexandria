@@ -3,6 +3,7 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   alias Alexandria.Annotations
   alias Alexandria.Documents
+  alias Alexandria.Markdown
   alias Alexandria.Publishing
   alias Alexandria.Renderer
   alias Alexandria.Sandbox
@@ -203,14 +204,73 @@ defmodule AlexandriaWeb.API.DocumentController do
     end)
   end
 
+  def markdown(conn, %{"id" => id} = params) do
+    ver = Map.get(params, "version") || "latest"
+
+    with_readable_version(conn, id, ver, fn doc, version ->
+      md_headers = [
+        {"content-security-policy", "default-src 'none'; frame-ancestors 'none'"},
+        {"x-content-type-options", "nosniff"},
+        {"referrer-policy", "no-referrer"}
+      ]
+
+      cond do
+        doc.kind == "html" ->
+          conn
+          |> put_status(:not_acceptable)
+          |> put_resp_content_type("text/plain")
+          |> send_resp(:not_acceptable, "Interactive HTML reports do not have a Markdown representation.")
+
+        doc.kind == "markdown" and is_binary(version.markdown_key) ->
+          serve_artifact(conn, version.markdown_key, "text/markdown; charset=utf-8", md_headers)
+
+        true ->
+          case Documents.read_artifact(version.ast_key) do
+            {:ok, ast_json} ->
+              case Jason.decode(ast_json) do
+                {:ok, ast} ->
+                  md = Markdown.from_ast(ast)
+
+                  conn =
+                    Enum.reduce(md_headers, conn, fn {k, v}, c -> put_resp_header(c, k, v) end)
+
+                  conn
+                  |> put_resp_header("content-type", "text/markdown; charset=utf-8")
+                  |> send_resp(:ok, md)
+
+                {:error, reason} ->
+                  conn
+                  |> put_status(:internal_server_error)
+                  |> json(%{error: "corrupt_ast", message: inspect(reason)})
+              end
+
+            {:error, :not_found} ->
+              not_found(conn, "Artifact not found in storage")
+
+            {:error, reason} ->
+              conn
+              |> put_status(:internal_server_error)
+              |> json(%{error: "storage_error", message: inspect(reason)})
+          end
+      end
+    end)
+  end
+
   def source(conn, %{"id" => id, "version" => ver}) do
     with_readable_version(conn, id, ver, fn doc, version ->
-      if doc.kind == "html" or is_nil(version.xml_key) do
-        serve_html_download(conn, doc, version)
-      else
-        serve_artifact(conn, version.xml_key, "application/xml; charset=utf-8", [
-          {"x-content-type-options", "nosniff"}
-        ])
+      cond do
+        doc.kind == "markdown" and is_binary(version.markdown_key) ->
+          serve_artifact(conn, version.markdown_key, "text/markdown; charset=utf-8", [
+            {"x-content-type-options", "nosniff"}
+          ])
+
+        doc.kind == "html" or is_nil(version.xml_key) ->
+          serve_html_download(conn, doc, version)
+
+        true ->
+          serve_artifact(conn, version.xml_key, "application/xml; charset=utf-8", [
+            {"x-content-type-options", "nosniff"}
+          ])
       end
     end)
   end
@@ -714,6 +774,13 @@ defmodule AlexandriaWeb.API.DocumentController do
         other -> other
       end
 
+    markdown =
+      case params["markdown"] do
+        %Plug.Upload{path: path} -> File.read!(path)
+        str when is_binary(str) -> str
+        other -> other
+      end
+
     assets =
       case params["assets"] do
         %Plug.Upload{} = u -> [u]
@@ -724,8 +791,9 @@ defmodule AlexandriaWeb.API.DocumentController do
 
     kind =
       cond do
-        params["kind"] in ["xml", "html"] -> params["kind"]
+        params["kind"] in ["xml", "html", "markdown"] -> params["kind"]
         is_binary(html) and html != "" -> "html"
+        is_binary(markdown) and markdown != "" -> "markdown"
         true -> "xml"
       end
 
@@ -733,6 +801,7 @@ defmodule AlexandriaWeb.API.DocumentController do
       "kind" => kind,
       "xml" => xml,
       "html" => html,
+      "markdown" => markdown,
       "title" => params["title"],
       "subtitle" => params["subtitle"],
       "summary" => params["summary"],

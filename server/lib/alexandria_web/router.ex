@@ -49,8 +49,10 @@ defmodule AlexandriaWeb.Router do
 
     get "/documents", DocumentController, :index
     get "/documents/:id", DocumentController, :show
+    get "/documents/:id/md", DocumentController, :markdown
     get "/documents/:id/versions", DocumentController, :list_versions
     get "/documents/:id/versions/:version", DocumentController, :show_version
+    get "/documents/:id/versions/:version/md", DocumentController, :markdown
     get "/documents/:id/versions/:version/source", DocumentController, :source
     get "/documents/:id/versions/:version/rendered", DocumentController, :rendered
     get "/documents/:id/versions/:version/manifest", DocumentController, :manifest
@@ -110,6 +112,14 @@ defmodule AlexandriaWeb.Router do
     get "/.well-known/oauth-authorization-server", OAuthController, :authorization_server
     post "/oauth/register", OAuthController, :register
     post "/oauth/token", OAuthController, :token
+  end
+
+  # Raw Markdown artifact endpoints (works in browsers and curl without HTML Accept restriction)
+  scope "/", AlexandriaWeb.API do
+    pipe_through :api
+
+    get "/documents/:id/md", DocumentController, :markdown
+    get "/documents/:id/v/:version/md", DocumentController, :markdown
   end
 
   # Browser session & OIDC routes

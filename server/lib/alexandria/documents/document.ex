@@ -8,7 +8,7 @@ defmodule Alexandria.Documents.Document do
   @valid_visibilities ~w(private shared)
   @valid_review_modes ~w(direct review)
   @valid_statuses ~w(draft review published archived)
-  @valid_kinds ~w(xml html)
+  @valid_kinds ~w(xml html markdown)
 
   schema "documents" do
     field :slug, :string

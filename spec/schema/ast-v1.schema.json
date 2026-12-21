@@ -46,6 +46,7 @@
         { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "text" }, "text": { "type": "string" } } },
         { "type": "object", "required": ["type", "children"], "properties": { "type": { "const": "strong" }, "children": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
         { "type": "object", "required": ["type", "children"], "properties": { "type": { "const": "em" }, "children": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
+        { "type": "object", "required": ["type", "children"], "properties": { "type": { "const": "strike" }, "children": { "type": "array", "items": { "$ref": "#/$defs/inline" } } } },
         { "type": "object", "required": ["type", "text"], "properties": { "type": { "const": "code" }, "text": { "type": "string" } } },
         { "type": "object", "required": ["type", "href", "text"], "properties": { "type": { "const": "link" }, "href": { "type": "string" }, "title": { "type": ["string", "null"] }, "text": { "type": "string" } } },
         { "type": "object", "required": ["type", "ref", "text"], "properties": { "type": { "const": "cite" }, "ref": { "type": "string" }, "text": { "type": "string" } } },

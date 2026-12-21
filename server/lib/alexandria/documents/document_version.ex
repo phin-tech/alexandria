@@ -18,6 +18,7 @@ defmodule Alexandria.Documents.DocumentVersion do
     field :rendered_sha256, :string
     field :node_count, :integer, default: 1
     field :xml_key, :string
+    field :markdown_key, :string
     field :ast_key, :string
     field :manifest_key, :string
     field :rendered_key, :string
@@ -46,6 +47,7 @@ defmodule Alexandria.Documents.DocumentVersion do
       :rendered_sha256,
       :node_count,
       :xml_key,
+      :markdown_key,
       :ast_key,
       :manifest_key,
       :rendered_key,

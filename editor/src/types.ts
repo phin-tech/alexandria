@@ -51,6 +51,7 @@ export type Inline =
   | TextInline
   | StrongInline
   | EmInline
+  | StrikeInline
   | CodeInline
   | LinkInline
   | CiteInline
@@ -68,6 +69,11 @@ export interface StrongInline {
 
 export interface EmInline {
   type: 'em';
+  children: Inline[];
+}
+
+export interface StrikeInline {
+  type: 'strike';
   children: Inline[];
 }
 

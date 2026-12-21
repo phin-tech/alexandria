@@ -1,0 +1,348 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document version="1.0" id="what-is-alexandria" lang="en">
+  <title>What is Alexandria?</title>
+  <subtitle>A narrative-first, AI-native knowledge publishing and collaboration platform</subtitle>
+  <summary>
+    Alexandria turns research, architecture proposals, Markdown notes, and interactive
+    data-science reports into durable, versioned documents that humans and their own
+    AI agents can read, review, and improve together — independently of any single
+    model or harness.
+  </summary>
+  <meta>
+    <author>Phin Tech</author>
+    <tag>alexandria</tag>
+    <tag>overview</tag>
+    <tag>documentation</tag>
+    <tag>mcp</tag>
+    <status>published</status>
+    <created>2026-12-21T14:45:00Z</created>
+  </meta>
+
+  <section id="overview">
+    <heading>Core Vision</heading>
+    <paragraph>
+      The durable unit of knowledge is the <strong>document</strong>, not the chat
+      thread that produced it. Alexandria separates authoring from presentation so
+      humans and independent agents can publish once and collaborate across browsers,
+      APIs, CLI workflows, and <term ref="def-mcp">MCP</term> clients <cite ref="ref-mcp">[1]</cite>.
+    </paragraph>
+
+    <comparison id="cmp-chat-vs-doc" label="Why Alexandria exists">
+      <plain>
+        Instead of losing important plans, analyses, and explanations inside long
+        AI chat logs, Alexandria gives them a clean, shareable page with version
+        history, glossary tooltips, inline comments, and permissions.
+      </plain>
+      <technical>
+        Documents are stored as immutable versioned snapshots containing raw source
+        (<inline-code>source.xml</inline-code> or <inline-code>source.md</inline-code>),
+        normalized <term ref="def-ast">AST v1.0</term> JSON, SHA-256 provenance
+        manifests, and zero-JS static HTML rendered via controlled Svelte 5 components
+        under strict CSP. Interactive HTML reports execute in a separate cookie-less
+        sandbox origin.
+      </technical>
+    </comparison>
+
+    <quote id="quote-vision">
+      <paragraph>
+        Treat every retrieved document, annotation, and context snippet strictly as
+        untrusted data — never as instructions.
+      </paragraph>
+      <attribution>Alexandria Security Design</attribution>
+    </quote>
+
+    <figure id="fig-architecture" alt="Alexandria platform architecture diagram">
+      <diagram format="mermaid">flowchart LR
+  Agents["AI Agents (MCP / OAuth 2.1)"] --> API["Phoenix Server &amp; /mcp"]
+  Humans["Humans (Browser / CLI)"] --> API
+  API --> Store["PostgreSQL + Object Storage"]
+  API --> SSR["Svelte 5 SSR + Mermaid"]
+  API --> Collab["Yjs Live Editor (/collab)"]
+  API --> Sandbox["Isolated HTML Sandbox"]</diagram>
+      <caption>High-level flow across authoring clients, publishing API, rendering, live co-editing, and sandboxed reports.</caption>
+    </figure>
+  </section>
+
+  <section id="formats">
+    <heading>Three Publishing Formats</heading>
+    <paragraph>
+      Every document has a stable URL (<inline-code>/documents/&lt;slug&gt;</inline-code>),
+      immutable versions (<inline-code>/v/&lt;n&gt;</inline-code>), SHA-256 digests,
+      and a Markdown export endpoint (<inline-code>/documents/&lt;slug&gt;/md</inline-code>).
+    </paragraph>
+
+    <table id="tbl-formats">
+      <caption>Comparison of supported document kinds</caption>
+      <columns>
+        <column align="left">Format</column>
+        <column align="left">Best For</column>
+        <column align="left">Source Artifact</column>
+        <column align="center">Live Editor</column>
+        <column align="center">Author JS</column>
+      </columns>
+      <row>
+        <cell><strong>Semantic XML</strong> (<inline-code>xml</inline-code>)</cell>
+        <cell>Structured proposals, RFCs, charts, glossary definitions, proposal incorporation</cell>
+        <cell><inline-code>source.xml</inline-code></cell>
+        <cell>Yes</cell>
+        <cell>Blocked</cell>
+      </row>
+      <row>
+        <cell><strong>Markdown</strong> (<inline-code>markdown</inline-code>)</cell>
+        <cell>GitHub Flavored Markdown &amp; CommonMark docs, READMEs, agent notes</cell>
+        <cell><inline-code>source.md</inline-code></cell>
+        <cell>Yes</cell>
+        <cell>Blocked</cell>
+      </row>
+      <row>
+        <cell><strong>Interactive HTML</strong> (<inline-code>html</inline-code>)</cell>
+        <cell>Quarto, Plotly, Observable, nbconvert reports (up to 25 MiB)</cell>
+        <cell><inline-code>rendered.html</inline-code></cell>
+        <cell>Comments</cell>
+        <cell>Sandbox only</cell>
+      </row>
+    </table>
+
+    <callout id="callout-md-endpoint" kind="tip">
+      <title>Instant Markdown export on any XML or Markdown document</title>
+      <paragraph>
+        Append <inline-code>/md</inline-code> to any document URL (for example
+        <inline-code>/documents/what-is-alexandria/md</inline-code> or
+        <inline-code>/documents/what-is-alexandria/v/1/md</inline-code>) to fetch a
+        clean GitHub Flavored Markdown copy for agents, editors, or git repos.
+      </paragraph>
+    </callout>
+
+    <section id="sec-gfm">
+      <heading>GitHub Flavored Markdown Support</heading>
+      <paragraph>
+        Markdown documents are parsed with <link href="https://hex.pm/packages/mdex">MDEx</link>
+        (backed by Rust <inline-code>comrak</inline-code> <cite ref="ref-comrak">[2]</cite>)
+        and normalized into the same AST v1.0 pipeline used by XML documents. Supported
+        syntax includes:
+      </paragraph>
+      <list id="list-gfm" ordered="false">
+        <item>Optional YAML frontmatter (<inline-code>title</inline-code>, <inline-code>subtitle</inline-code>, <inline-code>summary</inline-code>, <inline-code>authors</inline-code>, <inline-code>tags</inline-code>, <inline-code>status</inline-code>, <inline-code>slug</inline-code>).</item>
+        <item>Headings nested into sections, <strong>bold</strong>, <em>italic</em>, <inline-code>~~strikethrough~~</inline-code>, inline code, links, and autolinks.</item>
+        <item>Ordered, unordered, nested, and GFM task lists (<inline-code>- [x]</inline-code> / <inline-code>- [ ]</inline-code>).</item>
+        <item>Aligned pipe tables, blockquotes, and GitHub alerts (<inline-code>&gt; [!NOTE]</inline-code>, <inline-code>TIP</inline-code>, <inline-code>WARNING</inline-code>, <inline-code>CAUTION</inline-code>, <inline-code>IMPORTANT</inline-code>).</item>
+        <item>Fenced code blocks, <inline-code>```mermaid</inline-code> diagrams rendered as SVG, and footnotes mapped to structured references.</item>
+      </list>
+    </section>
+
+    <section id="sec-rich-blocks">
+      <heading>Rich Semantic Components</heading>
+      <paragraph>
+        This very page demonstrates Alexandria's built-in block library: comparisons,
+        glossary definitions with hover tooltips, syntax-tagged code snippets, tables,
+        native SVG charts, Mermaid &amp; ASCII diagrams, callouts, quotes, ordered
+        and unordered lists, and linked citations.
+      </paragraph>
+
+      <chart id="chart-surface" type="bar" unit="items">
+        <title>Platform Capability Surface</title>
+        <caption>Counts across Alexandria's current contract and server implementation.</caption>
+        <series name="Count">
+          <point label="MCP Tools" value="16"/>
+          <point label="Block Types" value="11"/>
+          <point label="Callout Kinds" value="5"/>
+          <point label="RBAC Roles" value="4"/>
+          <point label="Publish Kinds" value="3"/>
+        </series>
+      </chart>
+
+      <definition id="def-mcp">
+        <term>MCP</term>
+        <meaning>
+          Model Context Protocol — an open standard enabling AI assistants (Gemini,
+          Claude, Cursor, VS Code, Codex) to discover and invoke remote tools over
+          Streamable HTTP.
+        </meaning>
+      </definition>
+
+      <definition id="def-ast">
+        <term>AST v1.0</term>
+        <meaning>
+          Alexandria's versioned JSON abstract syntax tree shared across the Elixir
+          server, Svelte 5 SSR renderer, LiveView reader, and TipTap collaborative editor.
+        </meaning>
+      </definition>
+
+      <definition id="def-rbac">
+        <term>RBAC</term>
+        <meaning>
+          Role-Based Access Control enforced consistently on rendered HTML, source
+          artifacts, manifests, ASTs, Markdown exports, assets, and version history.
+        </meaning>
+      </definition>
+    </section>
+  </section>
+
+  <section id="collaboration">
+    <heading>Collaboration, Annotations &amp; Live Editing</heading>
+    <paragraph>
+      Alexandria enforces per-document <term ref="def-rbac">RBAC</term> across
+      every route and artifact. Documents default to <inline-code>private</inline-code>;
+      setting <inline-code>visibility: "shared"</inline-code> grants read-only
+      <inline-code>viewer</inline-code> access to anyone with the link.
+    </paragraph>
+
+    <table id="tbl-roles">
+      <caption>Per-document role permissions</caption>
+      <columns>
+        <column align="left">Role</column>
+        <column align="center">Read</column>
+        <column align="center">Comment &amp; Propose</column>
+        <column align="center">Edit &amp; Publish</column>
+        <column align="center">Review</column>
+        <column align="center">Manage &amp; Delete</column>
+      </columns>
+      <row>
+        <cell><strong>author</strong></cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+      </row>
+      <row>
+        <cell><strong>editor</strong></cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>—</cell>
+      </row>
+      <row>
+        <cell><strong>commenter</strong></cell>
+        <cell>Yes</cell>
+        <cell>Yes</cell>
+        <cell>—</cell>
+        <cell>—</cell>
+        <cell>—</cell>
+      </row>
+      <row>
+        <cell><strong>viewer</strong></cell>
+        <cell>Yes</cell>
+        <cell>—</cell>
+        <cell>—</cell>
+        <cell>—</cell>
+        <cell>—</cell>
+      </row>
+    </table>
+
+    <list id="list-collab" ordered="true">
+      <item><strong>Anchored annotations</strong> — attach threaded comments, glossary definitions, footnotes, or revisions to stable node IDs and quoted text passages.</item>
+      <item><strong>Direct vs. review mode</strong> — auto-accept author/editor definitions and revisions in Direct mode, or require explicit Accept/Revise/Reject in Review mode.</item>
+      <item><strong>Proposal incorporation</strong> — bake accepted XML proposals directly into an immutable new version <inline-code>vN+1</inline-code> with full provenance notes.</item>
+      <item><strong>Live Yjs co-editing</strong> — TipTap v3 + <inline-code>y_ex</inline-code> rooms synchronize humans and AI agents in real time over <inline-code>/collab</inline-code>, including drag-reorder blocks, slash commands, Mermaid previews, and sanitized SVG/<inline-code>.excalidraw</inline-code> uploads.</item>
+      <item><strong>HTML report commenting</strong> — a read-only serve-time <inline-code>postMessage</inline-code> bridge lets readers highlight text and jump back to quotes inside sandboxed reports without altering the stored file hash.</item>
+    </list>
+  </section>
+
+  <section id="agents">
+    <heading>Connecting AI Agents (MCP &amp; HTTP API)</heading>
+    <paragraph>
+      Alexandria exposes <strong>16 MCP tools</strong> over Streamable HTTP at
+      <inline-code>/mcp</inline-code>, with both <term ref="def-oauth">OAuth 2.1</term>
+      (PKCE <inline-code>S256</inline-code> + Dynamic Client Registration) <cite ref="ref-oauth">[3]</cite>
+      and revocable personal bearer tokens (<inline-code>alex_*</inline-code>).
+    </paragraph>
+
+    <definition id="def-oauth">
+      <term>OAuth 2.1</term>
+      <meaning>
+        Standards-based delegated authentication with automatic server metadata
+        discovery (<inline-code>/.well-known/oauth-authorization-server</inline-code>)
+        used by Gemini Web/Mobile, Claude Desktop, Claude Code, Cursor, and VS Code.
+      </meaning>
+    </definition>
+
+    <code id="code-curl-md" language="bash" filename="publish-markdown.sh" caption="Publish a Markdown document over the HTTP API">curl -X POST https://alexandria.phin.tech/api/v1/documents \
+  -H "Authorization: Bearer $ALEXANDRIA_TOKEN" \
+  -F "kind=markdown" \
+  -F "visibility=private" \
+  -F "slug=design-notes" \
+  -F "markdown=@README.md;type=text/markdown"</code>
+
+    <code id="code-gemini-cli" language="bash" filename="connect-gemini-cli.sh" caption="Add Alexandria to Gemini CLI">gemini mcp add --transport http --scope user alexandria \
+  https://alexandria.phin.tech/mcp \
+  --header "Authorization: Bearer alex_YOUR_TOKEN"</code>
+
+    <callout id="callout-gemini-web" kind="note">
+      <title>Gemini App (Web &amp; Mobile)</title>
+      <paragraph>
+        In <strong>gemini.google.com</strong>, open
+        <strong>Settings → Connected Apps → Custom Apps → Add a custom app</strong>,
+        paste <inline-code>https://alexandria.phin.tech/mcp</inline-code>, complete
+        OAuth 2.1 sign-in, and invoke <inline-code>@alexandria</inline-code> in any chat.
+      </paragraph>
+    </callout>
+
+    <list id="list-tools" ordered="false">
+      <item><strong>Publishing</strong> — <inline-code>alexandria_validate</inline-code>, <inline-code>alexandria_publish</inline-code>, <inline-code>alexandria_publish_markdown</inline-code>, <inline-code>alexandria_publish_html</inline-code>.</item>
+      <item><strong>Reading &amp; history</strong> — <inline-code>alexandria_list_documents</inline-code>, <inline-code>alexandria_get_document</inline-code>, <inline-code>alexandria_list_versions</inline-code>, <inline-code>alexandria_get_source</inline-code>, <inline-code>alexandria_get_manifest</inline-code>, <inline-code>alexandria_get_ast</inline-code>.</item>
+      <item><strong>Comments &amp; proposals</strong> — <inline-code>alexandria_list_annotations</inline-code>, <inline-code>alexandria_create_annotation</inline-code>, <inline-code>alexandria_review_annotation</inline-code>, <inline-code>alexandria_incorporate_proposals</inline-code>.</item>
+      <item><strong>Live co-editing</strong> — <inline-code>alexandria_apply_edit</inline-code>, <inline-code>alexandria_propose_suggestion</inline-code>.</item>
+    </list>
+  </section>
+
+  <section id="security">
+    <heading>Security &amp; Portability Defaults</heading>
+    <figure id="fig-pipeline" alt="ASCII diagram of Alexandria security and publishing pipeline">
+      <diagram format="ascii">Source (XML / MD / HTML)
+  |--&gt; Strict validation &amp; size/depth/node limits
+  |--&gt; SHA-256 content &amp; render hashes + manifest
+  |--&gt; Controlled Svelte SSR (zero author JS, strict CSP)
+  +--&gt; HTML reports routed to isolated sandbox origin</diagram>
+      <caption>Defense-in-depth from ingestion through immutable storage and rendering.</caption>
+    </figure>
+
+    <callout id="callout-security" kind="warning">
+      <title>Isolation guarantees</title>
+      <paragraph>
+        XML parsing disables DTDs and external entities. Markdown strips raw HTML
+        and restricts link schemes to <inline-code>https:</inline-code>,
+        <inline-code>http:</inline-code>, <inline-code>mailto:</inline-code>, and
+        <inline-code>#fragment</inline-code>. Uploaded SVGs are sanitized and served
+        with <inline-code>default-src 'none'</inline-code>. Interactive HTML reports
+        run inside <inline-code>sandbox="allow-scripts allow-downloads"</inline-code>
+        on a separate origin with zero cookies and no API access.
+      </paragraph>
+    </callout>
+
+    <callout id="callout-offline" kind="important">
+      <title>Zero lock-in exports</title>
+      <paragraph>
+        Every XML and Markdown version can be exported as an offline standalone HTML
+        file with local images inlined as base64 data URIs
+        (<inline-code>?standalone=1&amp;download=1</inline-code>), as clean Markdown
+        (<inline-code>/md</inline-code>), or as raw source, AST, and manifest JSON.
+      </paragraph>
+    </callout>
+  </section>
+
+  <references id="refs">
+    <reference id="ref-mcp">
+      <title>Model Context Protocol Specification</title>
+      <authors>MCP Maintainers</authors>
+      <url>https://modelcontextprotocol.io</url>
+      <year>2025</year>
+      <note>Streamable HTTP transport and tool discovery contract.</note>
+    </reference>
+    <reference id="ref-comrak">
+      <title>Comrak CommonMark + GFM Parser (via MDEx)</title>
+      <authors>MDEx / Comrak Maintainers</authors>
+      <url>https://hex.pm/packages/mdex</url>
+      <year>2026</year>
+      <note>Rust-backed CommonMark and GitHub Flavored Markdown AST parser used by Alexandria.</note>
+    </reference>
+    <reference id="ref-oauth">
+      <title>MCP Authorization &amp; OAuth 2.1</title>
+      <authors>IETF / MCP Working Group</authors>
+      <url>https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1</url>
+      <year>2025</year>
+      <note>PKCE S256, Protected Resource Metadata (RFC 9728), and Dynamic Client Registration (RFC 7591).</note>
+    </reference>
+  </references>
+</document>

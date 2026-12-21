@@ -51,6 +51,7 @@ defmodule AlexandriaWeb.LibraryLive do
       <%= if @current_user do %>
         <div class="button-row">
           <a href={~p"/documents/new?mode=html"} class="btn btn-sm">Upload HTML</a>
+          <a href={~p"/documents/new?mode=markdown"} class="btn btn-sm">Import Markdown</a>
           <a href={~p"/documents/new?mode=xml"} class="btn btn-sm">Import XML</a>
           <a href={~p"/documents/new"} class="btn btn-primary">New document</a>
         </div>
@@ -91,7 +92,7 @@ defmodule AlexandriaWeb.LibraryLive do
         <h3>No documents match yet</h3>
         <p>
           <%= if @current_user do %>
-            Create your first document, import XML, or upload an interactive HTML report.
+            Create your first document, import Markdown or XML, or upload an interactive HTML report.
           <% else %>
             Sign in to view your private documents or publish new ones.
           <% end %>
@@ -105,6 +106,7 @@ defmodule AlexandriaWeb.LibraryLive do
               <div class="doc-row-heading">
                 <h2 class="doc-row-title"><%= doc.title %></h2>
                 <span :if={doc.kind == "html"} class="kind-badge-html">HTML</span>
+                <span :if={doc.kind == "markdown"} class="kind-badge-md">MD</span>
                 <span :if={doc.tags != []} class="doc-row-tags">
                   <%= for tag <- doc.tags do %>
                     <span class="tag"><%= tag %></span>

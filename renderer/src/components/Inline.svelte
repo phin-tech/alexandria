@@ -65,6 +65,8 @@
     <strong><Inline nodes={node.children} /></strong>
   {:else if node.type === 'em'}
     <em><Inline nodes={node.children} /></em>
+  {:else if node.type === 'strike'}
+    <del><Inline nodes={node.children} /></del>
   {:else if node.type === 'code'}
     <code class="inline-code">{node.text}</code>
   {:else if node.type === 'link'}

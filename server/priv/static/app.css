@@ -3475,7 +3475,8 @@ a:hover {
   background: var(--surface-muted);
 }
 
-.kind-badge-html {
+.kind-badge-html,
+.kind-badge-md {
   font-family: var(--font-mono);
   font-size: 0.66rem;
   font-weight: 600;

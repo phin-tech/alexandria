@@ -339,9 +339,13 @@ defmodule Alexandria.Documents do
   end
 
   def get_document(id_or_slug) when is_binary(id_or_slug) do
-    case Ecto.UUID.cast(id_or_slug) do
-      {:ok, uuid} -> Repo.get(Document, uuid)
-      :error -> Repo.get_by(Document, slug: String.downcase(id_or_slug))
+    if byte_size(id_or_slug) == 36 do
+      case Ecto.UUID.cast(id_or_slug) do
+        {:ok, uuid} -> Repo.get(Document, uuid)
+        :error -> Repo.get_by(Document, slug: String.downcase(id_or_slug))
+      end
+    else
+      Repo.get_by(Document, slug: String.downcase(id_or_slug))
     end
   end
 

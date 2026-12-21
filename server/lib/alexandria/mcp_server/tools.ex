@@ -238,6 +238,81 @@ defmodule Alexandria.MCPServer.Tools do
   end
 
   # ---------------------------------------------------------------------------
+  # 2a. alexandria_publish_markdown
+  # ---------------------------------------------------------------------------
+  defmodule PublishMarkdown do
+    @moduledoc "Publish a GitHub Flavored Markdown / CommonMark document (v1) or a new version of an existing Markdown document. Converts to Alexandria AST v1.0 with full reader, Mermaid, table, alert, footnote, and inline annotation support. Requires a valid bearer API token."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_publish_markdown"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :markdown, :string, required: true, description: "GitHub Flavored Markdown / CommonMark source (optional YAML frontmatter supported, up to 5 MiB)"
+      field :document_id, :string, description: "Optional existing Markdown document UUID or slug to publish a new version"
+      field :title, :string, description: "Optional title (overrides frontmatter or first H1 heading)"
+      field :subtitle, :string, description: "Optional subtitle"
+      field :summary, :string, description: "Optional short summary"
+      field :tags, {:list, :string}, description: "Optional tags"
+      field :authors, {:list, :string}, description: "Optional author names"
+      field :visibility, {:enum, ["private", "shared"]}, description: "private or shared (default private)"
+      field :slug, :string, description: "Optional URL-safe slug for new documents"
+      field :provenance, :map, description: "Optional provenance metadata object"
+      field :context, {:list, :map}, description: "Optional explicitly selected untrusted context snippets"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      resp =
+        case {Tools.auth_method(frame), Tools.current_user(frame)} do
+          {:bearer, user} when not is_nil(user) ->
+            attrs = %{
+              "kind" => "markdown",
+              "markdown" => Tools.get_arg(params, :markdown),
+              "title" => Tools.get_arg(params, :title),
+              "subtitle" => Tools.get_arg(params, :subtitle),
+              "summary" => Tools.get_arg(params, :summary),
+              "tags" => Tools.get_arg(params, :tags),
+              "authors" => Tools.get_arg(params, :authors),
+              "visibility" => Tools.get_arg(params, :visibility, "private") || "private",
+              "slug" => Tools.get_arg(params, :slug),
+              "provenance" => Tools.get_arg(params, :provenance),
+              "context" => Tools.get_arg(params, :context),
+              "assets" => []
+            }
+
+            case Tools.get_arg(params, :document_id) do
+              doc_id when is_binary(doc_id) and doc_id != "" ->
+                case Documents.authorize_write(user, doc_id) do
+                  {:ok, %{kind: "markdown"} = doc} ->
+                    Tools.handle_publish_result(Publishing.publish_version(user, doc, attrs))
+
+                  {:ok, _other_doc} ->
+                    Tools.err(%{"error" => "kind_mismatch", "message" => "Existing document is not a Markdown document"})
+
+                  {:error, :not_found} ->
+                    Tools.err(%{"error" => "not_found", "message" => "Document not found"})
+
+                  {:error, :forbidden} ->
+                    Tools.err(%{"error" => "forbidden", "message" => "Access denied"})
+                end
+
+              _ ->
+                Tools.handle_publish_result(Publishing.publish_new_markdown(user, attrs))
+            end
+
+          _ ->
+            Tools.err(%{
+              "error" => "unauthorized",
+              "message" => "Valid bearer API token required for alexandria_publish_markdown"
+            })
+        end
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # 2b. alexandria_publish_html
   # ---------------------------------------------------------------------------
   defmodule PublishHtml do
@@ -418,7 +493,7 @@ defmodule Alexandria.MCPServer.Tools do
   # 6. alexandria_get_source
   # ---------------------------------------------------------------------------
   defmodule GetSource do
-    @moduledoc "Retrieve raw validated semantic XML source for a specific version (or latest)."
+    @moduledoc "Retrieve raw validated source (semantic XML or GitHub Flavored Markdown) for a specific version (or latest)."
 
     use Anubis.Server.Component, type: :tool, name: "alexandria_get_source"
 
@@ -436,20 +511,45 @@ defmodule Alexandria.MCPServer.Tools do
 
       resp =
         Tools.with_readable_version(frame, doc_id, ver, fn doc, version ->
-          case Documents.read_artifact(version.xml_key) do
-            {:ok, xml} ->
-              Tools.ok(
-                Tools.wrap_untrusted(%{
-                  "document_id" => doc.id,
-                  "version" => version.version,
-                  "content_sha256" => version.content_sha256,
-                  "content_type" => "application/xml",
-                  "xml" => xml
-                })
-              )
+          cond do
+            doc.kind == "markdown" and is_binary(version.markdown_key) ->
+              case Documents.read_artifact(version.markdown_key) do
+                {:ok, md} ->
+                  Tools.ok(
+                    Tools.wrap_untrusted(%{
+                      "document_id" => doc.id,
+                      "version" => version.version,
+                      "kind" => "markdown",
+                      "content_sha256" => version.content_sha256,
+                      "content_type" => "text/markdown",
+                      "markdown" => md
+                    })
+                  )
 
-            {:error, reason} ->
-              Tools.err(%{"error" => "storage_error", "message" => inspect(reason)})
+                {:error, reason} ->
+                  Tools.err(%{"error" => "storage_error", "message" => inspect(reason)})
+              end
+
+            is_binary(version.xml_key) ->
+              case Documents.read_artifact(version.xml_key) do
+                {:ok, xml} ->
+                  Tools.ok(
+                    Tools.wrap_untrusted(%{
+                      "document_id" => doc.id,
+                      "version" => version.version,
+                      "kind" => "xml",
+                      "content_sha256" => version.content_sha256,
+                      "content_type" => "application/xml",
+                      "xml" => xml
+                    })
+                  )
+
+                {:error, reason} ->
+                  Tools.err(%{"error" => "storage_error", "message" => inspect(reason)})
+              end
+
+            true ->
+              Tools.err(%{"error" => "unsupported_kind", "message" => "HTML reports do not have XML or Markdown source"})
           end
         end)
 

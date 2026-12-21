@@ -10,6 +10,7 @@ defmodule Alexandria.Publishing do
   alias Alexandria.Annotations
   alias Alexandria.Documents
   alias Alexandria.Documents.{Annotation, Document, DocumentAsset, DocumentVersion}
+  alias Alexandria.Markdown
   alias Alexandria.Renderer
   alias Alexandria.Repo
   alias Alexandria.Storage
@@ -33,19 +34,71 @@ defmodule Alexandria.Publishing do
   @allowed_context_kinds ~w(decision constraint source assumption note)
 
   def validate_xml(xml), do: Validator.validate(xml)
+  def validate_markdown(markdown, opts \\ []), do: Markdown.validate(markdown, opts)
 
   @doc """
   Publishes a brand-new document (creates version 1).
-  Supports semantic XML (`kind: "xml"`, default) and self-contained interactive HTML reports (`kind: "html"`).
+  Supports semantic XML (`kind: "xml"`, default), GitHub Flavored Markdown /
+  CommonMark (`kind: "markdown"`), and self-contained interactive HTML reports
+  (`kind: "html"`).
   """
   def publish_new(%User{} = user, attrs) when is_map(attrs) do
     kind = Map.get(attrs, "kind") || Map.get(attrs, :kind)
     html = Map.get(attrs, "html") || Map.get(attrs, :html)
+    markdown = Map.get(attrs, "markdown") || Map.get(attrs, :markdown)
 
-    if kind == "html" or (is_binary(html) and html != "") do
-      publish_new_html(user, attrs)
-    else
-      publish_new_xml(user, attrs)
+    cond do
+      kind == "html" or (is_binary(html) and html != "") ->
+        publish_new_html(user, attrs)
+
+      kind == "markdown" or (is_binary(markdown) and markdown != "") ->
+        publish_new_markdown(user, attrs)
+
+      true ->
+        publish_new_xml(user, attrs)
+    end
+  end
+
+  @doc """
+  Publishes a brand-new GitHub Flavored Markdown / CommonMark document (version 1).
+  Parses Markdown into normalized Alexandria AST v1.0, renders through the
+  controlled Svelte 5 SSR pipeline (zero author JS), and stores the original
+  `source.md` alongside AST, manifest, and rendered HTML.
+  """
+  def publish_new_markdown(%User{} = user, attrs) when is_map(attrs) do
+    markdown = Map.get(attrs, "markdown") || Map.get(attrs, :markdown)
+    visibility = Map.get(attrs, "visibility") || Map.get(attrs, :visibility) || "private"
+    explicit_slug = blank_to_nil(Map.get(attrs, "slug") || Map.get(attrs, :slug))
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+    raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+
+    with {:ok, validated} <- Markdown.validate(markdown, attrs),
+         :ok <- validate_visibility(visibility),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context),
+         {:ok, assets} <- normalize_assets(raw_assets) do
+      doc_id = Ecto.UUID.generate()
+      version_id = Ecto.UUID.generate()
+      version_num = 1
+      now = DateTime.utc_now()
+      slug = explicit_slug || blank_to_nil(validated[:slug])
+
+      with {:ok, artifacts} <-
+             build_and_store_markdown_artifacts(
+               doc_id,
+               version_num,
+               markdown,
+               validated,
+               visibility,
+               provenance,
+               context,
+               assets,
+               user,
+               now
+             ) do
+        persist_new_document(doc_id, version_id, user, slug, "markdown", visibility, validated, artifacts, provenance, context, assets, now)
+      end
     end
   end
 
@@ -130,10 +183,10 @@ defmodule Alexandria.Publishing do
     if not Documents.can_edit?(user, doc) do
       {:error, :forbidden}
     else
-      if doc.kind == "html" do
-        do_publish_html_version(user, doc, attrs)
-      else
-        do_publish_version(user, doc, attrs, [])
+      case doc.kind do
+        "html" -> do_publish_html_version(user, doc, attrs)
+        "markdown" -> do_publish_markdown_version(user, doc, attrs)
+        _ -> do_publish_version(user, doc, attrs, [])
       end
     end
   end
@@ -146,68 +199,73 @@ defmodule Alexandria.Publishing do
   def incorporate_proposals(%User{} = user, %Document{} = doc, opts \\ %{}) do
     opts = if is_map(opts), do: opts, else: %{}
 
-    if not Documents.can_edit?(user, doc) do
-      {:error, :forbidden}
-    else
-      annotation_ids = Map.get(opts, "annotation_ids") || Map.get(opts, :annotation_ids)
-      extra_provenance = Map.get(opts, "provenance") || Map.get(opts, :provenance)
+    cond do
+      not Documents.can_edit?(user, doc) ->
+        {:error, :forbidden}
 
-      proposals = Annotations.list_incorporatable(doc, annotation_ids)
+      doc.kind != "xml" ->
+        {:error, :unsupported_kind}
 
-      if proposals == [] do
-        {:error, :no_proposals}
-      else
-        case Documents.get_version(doc, "latest") do
-          nil ->
-            {:error, :no_version}
+      true ->
+        annotation_ids = Map.get(opts, "annotation_ids") || Map.get(opts, :annotation_ids)
+        extra_provenance = Map.get(opts, "provenance") || Map.get(opts, :provenance)
 
-          latest_version ->
-            with {:ok, xml} <- Documents.read_artifact(latest_version.xml_key),
-                 {:ok, updated_xml, applied} <- Incorporator.apply_proposals(xml, proposals) do
-              if applied == [] do
-                {:error, :no_proposals}
-              else
-                provenance =
-                  case extra_provenance do
-                    p when is_map(p) and map_size(p) > 0 -> p
-                    _ -> %{"notes" => "Incorporated #{length(applied)} accepted proposal(s) from v#{latest_version.version}"}
+        proposals = Annotations.list_incorporatable(doc, annotation_ids)
+
+        if proposals == [] do
+          {:error, :no_proposals}
+        else
+          case Documents.get_version(doc, "latest") do
+            nil ->
+              {:error, :no_version}
+
+            latest_version ->
+              with {:ok, xml} <- Documents.read_artifact(latest_version.xml_key),
+                   {:ok, updated_xml, applied} <- Incorporator.apply_proposals(xml, proposals) do
+                if applied == [] do
+                  {:error, :no_proposals}
+                else
+                  provenance =
+                    case extra_provenance do
+                      p when is_map(p) and map_size(p) > 0 -> p
+                      _ -> %{"notes" => "Incorporated #{length(applied)} accepted proposal(s) from v#{latest_version.version}"}
+                    end
+
+                  proposal_context =
+                    Enum.map(proposals, fn p ->
+                      label_kind = String.capitalize(p.kind)
+                      term_part = if p.resolution_term || p.term, do: ": #{p.resolution_term || p.term}", else: ""
+                      body_text = p.resolution_body || p.body || ""
+
+                      %{
+                        "label" => "Incorporated #{label_kind}#{term_part} (anchor #{p.node_id})",
+                        "kind" => "note",
+                        "content" => String.slice(body_text, 0, 500)
+                      }
+                    end)
+
+                  merged_context = (latest_version.context || []) ++ proposal_context
+
+                  attrs = %{
+                    "xml" => updated_xml,
+                    "provenance" => provenance,
+                    "context" => merged_context,
+                    "assets" => []
+                  }
+
+                  applied_ids = Enum.map(applied, & &1.proposal_id)
+
+                  case do_publish_version(user, doc, attrs, applied_ids) do
+                    {:ok, result} ->
+                      {:ok, Map.put(result, :incorporated, applied)}
+
+                    err ->
+                      err
                   end
-
-                proposal_context =
-                  Enum.map(proposals, fn p ->
-                    label_kind = String.capitalize(p.kind)
-                    term_part = if p.resolution_term || p.term, do: ": #{p.resolution_term || p.term}", else: ""
-                    body_text = p.resolution_body || p.body || ""
-
-                    %{
-                      "label" => "Incorporated #{label_kind}#{term_part} (anchor #{p.node_id})",
-                      "kind" => "note",
-                      "content" => String.slice(body_text, 0, 500)
-                    }
-                  end)
-
-                merged_context = (latest_version.context || []) ++ proposal_context
-
-                attrs = %{
-                  "xml" => updated_xml,
-                  "provenance" => provenance,
-                  "context" => merged_context,
-                  "assets" => []
-                }
-
-                applied_ids = Enum.map(applied, & &1.proposal_id)
-
-                case do_publish_version(user, doc, attrs, applied_ids) do
-                  {:ok, result} ->
-                    {:ok, Map.put(result, :incorporated, applied)}
-
-                  err ->
-                    err
                 end
               end
-            end
+          end
         end
-      end
     end
   end
 
@@ -329,6 +387,133 @@ defmodule Alexandria.Publishing do
            authors: authors,
            rendered_sha256: rendered_sha256,
            xml_key: xml_key,
+           markdown_key: nil,
+           ast_key: ast_key,
+           manifest_key: manifest_key,
+           rendered_key: rendered_key,
+           manifest: manifest,
+           stored_assets: stored_assets
+         }}
+      end
+    end
+  end
+
+  defp do_publish_markdown_version(user, doc, attrs) do
+    markdown = Map.get(attrs, "markdown") || Map.get(attrs, :markdown)
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+    raw_assets = Map.get(attrs, "assets") || Map.get(attrs, :assets) || []
+
+    with {:ok, validated} <- Markdown.validate(markdown, attrs),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context),
+         {:ok, assets} <- normalize_assets(raw_assets) do
+      now = DateTime.utc_now()
+      version_id = Ecto.UUID.generate()
+      version_num = doc.latest_version + 1
+
+      with {:ok, artifacts} <-
+             build_and_store_markdown_artifacts(
+               doc.id,
+               version_num,
+               markdown,
+               validated,
+               doc.visibility,
+               provenance,
+               context,
+               assets,
+               user,
+               now
+             ) do
+        persist_new_version(
+          doc,
+          version_id,
+          version_num,
+          user,
+          validated,
+          artifacts,
+          provenance,
+          context,
+          assets,
+          now,
+          []
+        )
+      end
+    end
+  end
+
+  defp build_and_store_markdown_artifacts(doc_id, version_num, markdown, validated, visibility, provenance, context, assets, user, now) do
+    ast = validated.ast
+    node_count = validated.node_count
+    content_sha256 = validated.content_sha256
+    summary_text = validated.summary_text
+    meta = ast["meta"] || %{}
+    status = meta["status"] || "published"
+    tags = meta["tags"] || []
+    authors = meta["authors"] || []
+    created_iso = DateTime.to_iso8601(now)
+    asset_base_url = "/api/v1/documents/#{doc_id}/versions/#{version_num}/assets/"
+
+    asset_entries =
+      Enum.map(assets, fn a ->
+        %{
+          "name" => a.name,
+          "content_type" => a.content_type,
+          "byte_size" => a.byte_size,
+          "sha256" => a.sha256,
+          "url" => asset_base_url <> a.name
+        }
+      end)
+
+    base_manifest = %{
+      "manifest_version" => "1.0",
+      "schema_version" => "1.0",
+      "format" => "markdown",
+      "document_id" => doc_id,
+      "version" => version_num,
+      "title" => ast["title"],
+      "subtitle" => ast["subtitle"],
+      "summary" => summary_text,
+      "visibility" => visibility,
+      "tags" => tags,
+      "authors" => authors,
+      "status" => status,
+      "content_sha256" => content_sha256,
+      "rendered_sha256" => nil,
+      "node_count" => node_count,
+      "created_at" => created_iso,
+      "created_by" => user.email,
+      "provenance" => provenance,
+      "context" => context,
+      "assets" => asset_entries
+    }
+
+    with {:ok, rendered_html} <-
+           render_html(ast, base_manifest, asset_base_url: asset_base_url, interactive: false),
+         rendered_sha256 = sha256_hex(rendered_html),
+         manifest = Map.put(base_manifest, "rendered_sha256", rendered_sha256),
+         {:ok, ast_json} <- Jason.encode(ast, pretty: true),
+         {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
+      prefix = "documents/#{doc_id}/v#{version_num}"
+      markdown_key = "#{prefix}/source.md"
+      ast_key = "#{prefix}/ast.json"
+      manifest_key = "#{prefix}/manifest.json"
+      rendered_key = "#{prefix}/rendered.html"
+
+      with :ok <- Storage.put(markdown_key, markdown, content_type: "text/markdown"),
+           :ok <- Storage.put(ast_key, ast_json, content_type: "application/json"),
+           :ok <- Storage.put(manifest_key, manifest_json, content_type: "application/json"),
+           :ok <- Storage.put(rendered_key, rendered_html, content_type: "text/html"),
+           {:ok, stored_assets} <- store_assets(prefix, assets) do
+        {:ok,
+         %{
+           version: version_num,
+           status: status,
+           tags: tags,
+           authors: authors,
+           rendered_sha256: rendered_sha256,
+           xml_key: nil,
+           markdown_key: markdown_key,
            ast_key: ast_key,
            manifest_key: manifest_key,
            rendered_key: rendered_key,
@@ -564,6 +749,7 @@ defmodule Alexandria.Publishing do
            authors: authors,
            rendered_sha256: sha,
            xml_key: nil,
+           markdown_key: nil,
            ast_key: ast_key,
            manifest_key: manifest_key,
            rendered_key: rendered_key,
@@ -701,6 +887,7 @@ defmodule Alexandria.Publishing do
         rendered_sha256: artifacts.rendered_sha256,
         node_count: validated.node_count,
         xml_key: artifacts.xml_key,
+        markdown_key: Map.get(artifacts, :markdown_key),
         ast_key: artifacts.ast_key,
         manifest_key: artifacts.manifest_key,
         rendered_key: artifacts.rendered_key,

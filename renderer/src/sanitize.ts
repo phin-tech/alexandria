@@ -396,6 +396,11 @@ function validateInline(value: unknown, path: string, depth: number): Inline {
         type: 'em',
         children: validateInlineArray(value.children, `${path}.children`, depth + 1),
       };
+    case 'strike':
+      return {
+        type: 'strike',
+        children: validateInlineArray(value.children, `${path}.children`, depth + 1),
+      };
     case 'link':
       return {
         type: 'link',

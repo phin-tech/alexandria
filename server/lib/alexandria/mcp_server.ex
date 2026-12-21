@@ -17,6 +17,7 @@ defmodule Alexandria.MCPServer do
 
   component Tools.Validate, name: "alexandria_validate"
   component Tools.Publish, name: "alexandria_publish"
+  component Tools.PublishMarkdown, name: "alexandria_publish_markdown"
   component Tools.PublishHtml, name: "alexandria_publish_html"
   component Tools.ListDocuments, name: "alexandria_list_documents"
   component Tools.GetDocument, name: "alexandria_get_document"

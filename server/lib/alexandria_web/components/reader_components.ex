@@ -1045,6 +1045,8 @@ defmodule AlexandriaWeb.ReaderComponents do
           <strong><.inline_nodes nodes={node["children"] || []} glossary={@glossary} highlights={@highlights} /></strong>
         <% "em" -> %>
           <em><.inline_nodes nodes={node["children"] || []} glossary={@glossary} highlights={@highlights} /></em>
+        <% "strike" -> %>
+          <del><.inline_nodes nodes={node["children"] || []} glossary={@glossary} highlights={@highlights} /></del>
         <% "code" -> %>
           <code class="r-inline-code"><%= node["text"] %></code>
         <% "link" -> %>

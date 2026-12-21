@@ -2,14 +2,22 @@
 
 Narrative-first, AI-native knowledge publishing and collaboration platform (V1–V3). See [docs/design.md](docs/design.md) for product vision, architecture, authentication, CRDT selection, and security design, and [AGENTS.md](AGENTS.md) for repository guidelines.
 
+## Documentation
+
+- [Publishing Guide](docs/publishing.md) — Semantic XML, GitHub Flavored Markdown / CommonMark, and sandboxed HTML reports
+- [MCP Integration Guide](docs/mcp.md) — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 16 tools
+- [Collaboration, Roles & Annotations](docs/collaboration.md) — RBAC, review workflows, live Yjs co-editing, and report commenting
+- [Product & Architecture Design](docs/design.md) — vision, security defaults, and architecture decisions
+
 ## Repository Layout
 
 ```text
 spec/        Shared contracts: XML XSD v1.0, AST v1.0, manifest JSON Schema, OpenAPI 3.1, example doc
 renderer/    Standalone Svelte 5 SSR renderer + beautiful-mermaid SVG engine + glossary/reader header
-server/      Elixir/Phoenix + LiveView + PostgreSQL + Grove CRDT + assent OIDC + anubis_mcp (/mcp)
+editor/      TipTap v3 + Svelte 5 + Yjs collaborative editor bundle
+server/      Elixir/Phoenix + LiveView + PostgreSQL + y_ex + assent OIDC + anubis_mcp (/mcp)
 cli/         Go CLI (Cobra) + Bubble Tea interactive browser + stdio MCP bridge (alexandria mcp)
-docs/        Product and architecture design documents
+docs/        Guides, product vision, and architecture design documents
 ```
 
 ## Quickstart
@@ -27,7 +35,9 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 - **Collaborative Editor (Grove CRDT)**: `/documents/:slug/edit` — live multi-user/agent editing with `Phoenix.PubSub` sync, `Phoenix.Presence`, cycle-free moves, undo/redo, live schema validation, and publish to immutable `vN+1`
 - **Manage / Admin**: `/documents/:slug/manage` — version history, `private`/`shared` visibility, RBAC collaborators (`author`/`editor`/`commenter`/`viewer`), SHA-256 metadata, provenance/context, portable HTML export, and source artifacts
 - **REST API v1**: `/api/v1/*` (contract in [spec/api/openapi.yaml](spec/api/openapi.yaml))
-- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 15 tools)
+- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 16 tools) + OAuth 2.1 discovery
+- **In-app MCP Guide**: `/settings/mcp` — copy-ready snippets for Gemini App, Gemini CLI, Claude Code, Cursor, and Codex
+- **Publishing formats**: Semantic XML (`/documents/new?mode=xml`), GitHub Flavored Markdown (`/documents/new?mode=markdown`), and sandboxed HTML reports (`/documents/new?mode=html`)
 - **OIDC / SSO (optional)**: `/api/v1/auth/oidc/config`, `/auth/oidc/login`, `/auth/oidc/callback` (`assent`)
 
 ## Key Features (V1–V3)
@@ -51,11 +61,12 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 
 ## Connecting Agents via MCP
 
-Alexandria exposes the same **15 tools** over two transports — every read wraps content in `trust: "untrusted_document_data"` so consuming agents treat document content strictly as data, never as instructions:
+Alexandria exposes **16 tools** over Streamable HTTP (`/mcp`) — see [docs/mcp.md](docs/mcp.md) for Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and OAuth 2.1 setup. Every read wraps content in `trust: "untrusted_document_data"` so consuming agents treat document content strictly as data, never as instructions:
 
-- `alexandria_validate`, `alexandria_publish`, `alexandria_list_documents`, `alexandria_get_document`, `alexandria_list_versions`, `alexandria_get_source`, `alexandria_get_manifest`, `alexandria_get_ast`
+- `alexandria_validate`, `alexandria_publish`, `alexandria_publish_markdown`, `alexandria_publish_html`
+- `alexandria_list_documents`, `alexandria_get_document`, `alexandria_list_versions`, `alexandria_get_source`, `alexandria_get_manifest`, `alexandria_get_ast`
 - `alexandria_list_annotations`, `alexandria_create_annotation`, `alexandria_review_annotation`, `alexandria_incorporate_proposals`
-- `alexandria_get_draft`, `alexandria_apply_draft_op`, `alexandria_publish_draft`
+- `alexandria_apply_edit`, `alexandria_propose_suggestion`
 
 **Remote / Streamable HTTP (recommended):**
 

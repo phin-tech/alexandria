@@ -133,6 +133,10 @@ export function inlinesToPM(inlines: Inline[] | null | undefined, activeMarks: P
         out.push(...inlinesToPM(node.children, [...activeMarks, { type: 'italic' }]));
         break;
       }
+      case 'strike': {
+        out.push(...inlinesToPM(node.children, [...activeMarks, { type: 'strike' }]));
+        break;
+      }
       case 'code': {
         if (node.text.length === 0) break;
         // XSD <inline-code> is xs:string (no nested marks) — keep code mark alone.

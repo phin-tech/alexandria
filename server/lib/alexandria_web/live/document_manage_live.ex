@@ -286,8 +286,16 @@ defmodule AlexandriaWeb.DocumentManageLive do
           <dt>Ready to incorporate</dt>
           <dd><%= @incorporatable_count %></dd>
           <dt>Format</dt>
-          <dd class="mono"><%= if @doc.kind == "html", do: "interactive HTML (sandboxed)", else: "semantic XML" %></dd>
-          <dt><%= if @doc.kind == "html", do: "Report SHA-256", else: "XML SHA-256" %></dt>
+          <dd class="mono"><%= case @doc.kind do
+            "html" -> "interactive HTML (sandboxed)"
+            "markdown" -> "GitHub Flavored Markdown"
+            _ -> "semantic XML"
+          end %></dd>
+          <dt><%= case @doc.kind do
+            "html" -> "Report SHA-256"
+            "markdown" -> "Markdown SHA-256"
+            _ -> "XML SHA-256"
+          end %></dt>
           <dd class="mono" title={@version.content_sha256}><%= short_hash(@version.content_sha256) %></dd>
           <dt :if={@version.rendered_sha256}>HTML SHA-256</dt>
           <dd :if={@version.rendered_sha256} class="mono" title={@version.rendered_sha256}>
@@ -360,7 +368,10 @@ defmodule AlexandriaWeb.DocumentManageLive do
               Archived HTML bytes (immutable, matches SHA-256)
             </a>
             <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/source"} target="_blank" rel="noopener noreferrer">
-              Source XML (application/xml)
+              <%= if @doc.kind == "markdown", do: "Source Markdown (text/markdown)", else: "Source XML (application/xml)" %>
+            </a>
+            <a href={~p"/documents/#{@pub_id}/v/#{@version.version}/md"} target="_blank" rel="noopener noreferrer">
+              Markdown view (/documents/<%= @pub_id %>/md)
             </a>
           <% end %>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/manifest"} target="_blank" rel="noopener noreferrer">

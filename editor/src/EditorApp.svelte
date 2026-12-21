@@ -95,12 +95,18 @@
   let composerTerm = $state('');
   let composerBody = $state('');
   let composerSubmitting = $state(false);
+  let composerExpanded = $state(false);
   let composerTop: number | null = $state(null);
   let composerTextareaEl: HTMLTextAreaElement | undefined = $state();
 
   // Reply state
   let replyOpenFor: string | null = $state(null);
   let replyBody = $state('');
+  let replyExpanded = $state(false);
+
+  const activeReplyThread = $derived(
+    replyOpenFor ? rootThreads.find((t) => t.id === replyOpenFor) ?? null : null,
+  );
 
   // Right-margin vertical anchor offsets (thread id -> px top offset)
   let cardOffsets: Record<string, number> = $state({});
@@ -507,6 +513,7 @@
       }
       composerAnchor = null;
       composerTop = null;
+      composerExpanded = false;
       composerTerm = '';
       composerBody = '';
       showToast(toastMsg);
@@ -540,6 +547,7 @@
       }
       replyBody = '';
       replyOpenFor = null;
+      replyExpanded = false;
       scheduleLayoutCards();
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to post reply', { error: true });
@@ -1136,7 +1144,7 @@
           </div>
         {:else}
 
-        {#if composerAnchor}
+        {#if composerAnchor && !composerExpanded}
           <div
             class="ax-comment-card is-active"
             data-composer-card
@@ -1144,11 +1152,23 @@
           >
             <div class="ax-comment-card-head">
               <span class="ax-comment-author">{config.user.name}</span>
-              <select class="ax-kind-select" bind:value={composerKind} aria-label="Annotation kind">
-                <option value="comment">Comment</option>
-                <option value="revision">Revision</option>
-                <option value="definition">Definition</option>
-              </select>
+              <span class="ax-comment-head-right">
+                <select class="ax-kind-select" bind:value={composerKind} aria-label="Annotation kind">
+                  <option value="comment">Comment</option>
+                  <option value="revision">Revision</option>
+                  <option value="definition">Definition</option>
+                </select>
+                <button
+                  type="button"
+                  class="ax-expand-btn"
+                  title="Expand editor"
+                  aria-label="Expand composer"
+                  onclick={() => {
+                    composerExpanded = true;
+                    void tick().then(() => composerTextareaEl?.focus());
+                  }}
+                >⤢</button>
+              </span>
             </div>
             {#if composerAnchor.anchor_quote}
               <blockquote class="ax-comment-quote">“{composerAnchor.anchor_quote}”</blockquote>
@@ -1168,6 +1188,12 @@
               placeholder={composerKind === 'definition' ? 'Write the definition…' : 'Write feedback or a suggested edit…'}
               bind:value={composerBody}
               aria-label="Comment text"
+              onkeydown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  void submitComposer();
+                }
+              }}
             ></textarea>
             <div class="ax-comment-actions">
               <button
@@ -1190,6 +1216,7 @@
                 onclick={() => {
                   composerAnchor = null;
                   composerTop = null;
+                  composerExpanded = false;
                   composerTerm = '';
                   composerBody = '';
                 }}
@@ -1272,7 +1299,7 @@
                 </div>
               {/if}
 
-              {#if replyOpenFor === thread.id}
+              {#if replyOpenFor === thread.id && !replyExpanded}
                 <div
                   onclick={(e) => e.stopPropagation()}
                   onkeydown={(e) => e.stopPropagation()}
@@ -1283,6 +1310,12 @@
                     placeholder="Write a reply…"
                     bind:value={replyBody}
                     aria-label="Reply text"
+                    onkeydown={(e) => {
+                      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                        e.preventDefault();
+                        void submitReply(thread);
+                      }
+                    }}
                   ></textarea>
                   <div class="ax-comment-actions">
                     <button
@@ -1296,8 +1329,17 @@
                     <button
                       type="button"
                       class="ax-mini-btn"
+                      title="Expand reply editor"
+                      onclick={() => (replyExpanded = true)}
+                    >
+                      ⤢ Expand
+                    </button>
+                    <button
+                      type="button"
+                      class="ax-mini-btn"
                       onclick={() => {
                         replyOpenFor = null;
+                        replyExpanded = false;
                         replyBody = '';
                         void tick().then(() => scheduleLayoutCards());
                       }}
@@ -1385,6 +1427,210 @@
       </aside>
     {/if}
   </main>
+
+  {#if composerAnchor && composerExpanded}
+    <div
+      class="ax-modal-backdrop"
+      role="presentation"
+      onclick={() => {
+        composerExpanded = false;
+        void tick().then(() => scheduleLayoutCards());
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') {
+          composerExpanded = false;
+          void tick().then(() => scheduleLayoutCards());
+        }
+      }}
+    >
+      <div
+        class="ax-composer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Expanded comment editor"
+        tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => {
+          if (e.key === 'Escape') {
+            composerExpanded = false;
+            void tick().then(() => scheduleLayoutCards());
+          }
+        }}
+      >
+        <div class="ax-comment-card-head">
+          <span class="ax-comment-author">{config.user.name}</span>
+          <span class="ax-comment-head-right">
+            <select class="ax-kind-select" bind:value={composerKind} aria-label="Annotation kind">
+              <option value="comment">Comment</option>
+              <option value="revision">Revision</option>
+              <option value="definition">Definition</option>
+            </select>
+            <button
+              type="button"
+              class="ax-expand-btn"
+              title="Dock back to margin"
+              aria-label="Dock back to margin"
+              onclick={() => {
+                composerExpanded = false;
+                void tick().then(() => scheduleLayoutCards());
+              }}
+            >⤡</button>
+          </span>
+        </div>
+
+        {#if composerAnchor.anchor_quote}
+          <blockquote class="ax-modal-quote">“{composerAnchor.anchor_quote}”</blockquote>
+        {/if}
+
+        {#if composerKind === 'definition'}
+          <input
+            type="text"
+            class="ax-term-input ax-modal-term"
+            placeholder="Term to define…"
+            bind:value={composerTerm}
+            aria-label="Definition term"
+          />
+        {/if}
+
+        <textarea
+          bind:this={composerTextareaEl}
+          class="ax-composer-textarea ax-modal-textarea"
+          placeholder={composerKind === 'definition' ? 'Write the definition…' : 'Write feedback or a suggested edit…'}
+          bind:value={composerBody}
+          aria-label="Comment text"
+          onkeydown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void submitComposer();
+            }
+          }}
+        ></textarea>
+
+        <div class="ax-modal-footer">
+          <span class="ax-modal-hint">⌘/Ctrl+Enter to submit · Esc to dock</span>
+          <div class="ax-comment-actions" style="margin-top: 0;">
+            <button
+              type="button"
+              class="ax-mini-btn"
+              onclick={() => {
+                composerAnchor = null;
+                composerTop = null;
+                composerExpanded = false;
+                composerTerm = '';
+                composerBody = '';
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="ax-mini-btn is-primary"
+              disabled={composerSubmitting || !composerBody.trim() || (composerKind === 'definition' && !composerTerm.trim())}
+              onclick={submitComposer}
+            >
+              {composerSubmitting
+                ? 'Posting…'
+                : composerKind === 'definition'
+                  ? 'Propose definition'
+                  : composerKind === 'revision'
+                    ? 'Propose revision'
+                    : 'Comment'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {/if}
+
+  {#if activeReplyThread && replyExpanded}
+    <div
+      class="ax-modal-backdrop"
+      role="presentation"
+      onclick={() => {
+        replyExpanded = false;
+        void tick().then(() => scheduleLayoutCards());
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') {
+          replyExpanded = false;
+          void tick().then(() => scheduleLayoutCards());
+        }
+      }}
+    >
+      <div
+        class="ax-composer-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Expanded reply editor"
+        tabindex="-1"
+        onclick={(e) => e.stopPropagation()}
+        onkeydown={(e) => {
+          if (e.key === 'Escape') {
+            replyExpanded = false;
+            void tick().then(() => scheduleLayoutCards());
+          }
+        }}
+      >
+        <div class="ax-comment-card-head">
+          <span class="ax-comment-author">Reply to {activeReplyThread.author_label ?? activeReplyThread.origin_label ?? 'Reviewer'}</span>
+          <button
+            type="button"
+            class="ax-expand-btn"
+            title="Dock back to margin"
+            aria-label="Dock back to margin"
+            onclick={() => {
+              replyExpanded = false;
+              void tick().then(() => scheduleLayoutCards());
+            }}
+          >⤡</button>
+        </div>
+
+        {#if activeReplyThread.anchor_quote}
+          <blockquote class="ax-modal-quote">“{activeReplyThread.anchor_quote}”</blockquote>
+        {/if}
+        <p class="ax-modal-parent-body">{activeReplyThread.body}</p>
+
+        <textarea
+          class="ax-composer-textarea ax-modal-textarea"
+          placeholder="Write a reply…"
+          bind:value={replyBody}
+          aria-label="Reply text"
+          onkeydown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault();
+              void submitReply(activeReplyThread);
+            }
+          }}
+        ></textarea>
+
+        <div class="ax-modal-footer">
+          <span class="ax-modal-hint">⌘/Ctrl+Enter to reply · Esc to dock</span>
+          <div class="ax-comment-actions" style="margin-top: 0;">
+            <button
+              type="button"
+              class="ax-mini-btn"
+              onclick={() => {
+                replyOpenFor = null;
+                replyExpanded = false;
+                replyBody = '';
+                void tick().then(() => scheduleLayoutCards());
+              }}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              class="ax-mini-btn is-primary"
+              disabled={!replyBody.trim()}
+              onclick={() => submitReply(activeReplyThread)}
+            >
+              Reply
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if hoveredTerm}
     <div

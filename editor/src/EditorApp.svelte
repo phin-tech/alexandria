@@ -576,12 +576,18 @@
 
   function selectThread(id: string) {
     activeAnnotationId = activeAnnotationId === id ? null : id;
+    if (activeAnnotationId !== id) {
+      replyOpenFor = null;
+    }
     pushAnnotationsToPlugin();
     if (activeAnnotationId && mountEl) {
       const el = mountEl.querySelector(`[data-annotation-id="${CSS.escape(activeAnnotationId)}"]`);
       el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-    scheduleLayoutCards();
+    void tick().then(() => {
+      scheduleLayoutCards();
+      requestAnimationFrame(() => scheduleLayoutCards());
+    });
   }
 
   function refreshCollaborators() {
@@ -1201,30 +1207,39 @@
         {/if}
 
         {#each rootThreads as thread (thread.id)}
+          {@const isExpanded = activeAnnotationId === thread.id || replyOpenFor === thread.id}
+          {@const threadReplies = repliesByParent.get(thread.id) ?? []}
           <div
-            class={['ax-comment-card', activeAnnotationId === thread.id && 'is-active']}
+            class={['ax-comment-card', isExpanded && 'is-active is-expanded', !isExpanded && 'is-collapsed']}
             data-thread-card-id={thread.id}
-            style={cardOffsets[thread.id] ? `position: absolute; left: 0; right: 0; top: ${cardOffsets[thread.id]}px;` : ''}
+            style={cardOffsets[thread.id] ? `position: absolute; left: 0; right: 0; top: ${cardOffsets[thread.id]}px;${isExpanded ? ' z-index: 6;' : ''}` : ''}
             onclick={() => selectThread(thread.id)}
             role="button"
             tabindex="0"
+            aria-expanded={isExpanded}
             onkeydown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') selectThread(thread.id);
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                selectThread(thread.id);
+              }
             }}
           >
             <div class="ax-comment-card-head">
               <span class="ax-comment-author">
                 {thread.author_label ?? thread.origin_label ?? 'Reviewer'}
               </span>
-              {#if thread.kind === 'comment'}
-                {#if thread.status === 'accepted'}
-                  <span class="ax-comment-status is-accepted">resolved</span>
+              <span class="ax-comment-head-right">
+                {#if thread.kind === 'comment'}
+                  {#if thread.status === 'accepted'}
+                    <span class="ax-comment-status is-accepted">resolved</span>
+                  {/if}
+                {:else}
+                  <span class="ax-comment-status is-{thread.status || 'open'}">
+                    {thread.status || 'open'}
+                  </span>
                 {/if}
-              {:else}
-                <span class="ax-comment-status is-{thread.status || 'open'}">
-                  {thread.status || 'open'}
-                </span>
-              {/if}
+                <span class="ax-comment-chevron" aria-hidden="true">{isExpanded ? '▾' : '▸'}</span>
+              </span>
             </div>
 
             {#if thread.kind === 'definition' && thread.term}
@@ -1237,122 +1252,132 @@
 
             <p class="ax-comment-body">{thread.body}</p>
 
-            {#if (repliesByParent.get(thread.id) ?? []).length > 0}
-              <div class="ax-comment-replies">
-                {#each repliesByParent.get(thread.id) ?? [] as reply (reply.id)}
-                  <div class="ax-comment-reply">
-                    <span class="ax-comment-author">
-                      {reply.author_label ?? reply.origin_label ?? 'Reviewer'}
-                    </span>
-                    <p class="ax-comment-body">{reply.body}</p>
-                  </div>
-                {/each}
+            {#if !isExpanded && threadReplies.length > 0}
+              <div class="ax-comment-meta-hint">
+                {threadReplies.length} {threadReplies.length === 1 ? 'reply' : 'replies'}
               </div>
             {/if}
 
-            {#if replyOpenFor === thread.id}
-              <div
-                onclick={(e) => e.stopPropagation()}
-                onkeydown={(e) => e.stopPropagation()}
-                role="presentation"
-              >
-                <textarea
-                  class="ax-composer-textarea"
-                  placeholder="Write a reply…"
-                  bind:value={replyBody}
-                  aria-label="Reply text"
-                ></textarea>
-                <div class="ax-comment-actions">
-                  <button
-                    type="button"
-                    class="ax-mini-btn is-primary"
-                    disabled={!replyBody.trim()}
-                    onclick={() => submitReply(thread)}
-                  >
-                    Reply
-                  </button>
-                  <button
-                    type="button"
-                    class="ax-mini-btn"
-                    onclick={() => {
-                      replyOpenFor = null;
-                      replyBody = '';
-                    }}
-                  >
-                    Cancel
-                  </button>
+            {#if isExpanded}
+              {#if threadReplies.length > 0}
+                <div class="ax-comment-replies">
+                  {#each threadReplies as reply (reply.id)}
+                    <div class="ax-comment-reply">
+                      <span class="ax-comment-author">
+                        {reply.author_label ?? reply.origin_label ?? 'Reviewer'}
+                      </span>
+                      <p class="ax-comment-body">{reply.body}</p>
+                    </div>
+                  {/each}
                 </div>
-              </div>
-            {:else}
-              <div
-                class="ax-comment-actions"
-                onclick={(e) => e.stopPropagation()}
-                onkeydown={(e) => e.stopPropagation()}
-                role="presentation"
-              >
-                {#if canEdit && config.onReviewAnnotation && thread.kind === 'comment'}
-                  {#if thread.status === 'open'}
+              {/if}
+
+              {#if replyOpenFor === thread.id}
+                <div
+                  onclick={(e) => e.stopPropagation()}
+                  onkeydown={(e) => e.stopPropagation()}
+                  role="presentation"
+                >
+                  <textarea
+                    class="ax-composer-textarea"
+                    placeholder="Write a reply…"
+                    bind:value={replyBody}
+                    aria-label="Reply text"
+                  ></textarea>
+                  <div class="ax-comment-actions">
+                    <button
+                      type="button"
+                      class="ax-mini-btn is-primary"
+                      disabled={!replyBody.trim()}
+                      onclick={() => submitReply(thread)}
+                    >
+                      Reply
+                    </button>
                     <button
                       type="button"
                       class="ax-mini-btn"
+                      onclick={() => {
+                        replyOpenFor = null;
+                        replyBody = '';
+                        void tick().then(() => scheduleLayoutCards());
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              {:else}
+                <div
+                  class="ax-comment-actions"
+                  onclick={(e) => e.stopPropagation()}
+                  onkeydown={(e) => e.stopPropagation()}
+                  role="presentation"
+                >
+                  {#if canEdit && config.onReviewAnnotation && thread.kind === 'comment'}
+                    {#if thread.status === 'open'}
+                      <button
+                        type="button"
+                        class="ax-mini-btn"
+                        onclick={() => reviewThread(thread.id, 'accepted')}
+                      >
+                        Resolve
+                      </button>
+                    {:else if thread.status === 'accepted'}
+                      <button
+                        type="button"
+                        class="ax-mini-btn"
+                        onclick={() => reviewThread(thread.id, 'open')}
+                      >
+                        Reopen
+                      </button>
+                    {/if}
+                  {:else if canEdit && config.onReviewAnnotation && thread.status === 'open'}
+                    <button
+                      type="button"
+                      class="ax-mini-btn is-primary"
                       onclick={() => reviewThread(thread.id, 'accepted')}
                     >
-                      Resolve
+                      Accept
                     </button>
-                  {:else if thread.status === 'accepted'}
                     <button
                       type="button"
                       class="ax-mini-btn"
-                      onclick={() => reviewThread(thread.id, 'open')}
+                      onclick={() => reviewThread(thread.id, 'revised')}
                     >
-                      Reopen
+                      Revise
+                    </button>
+                    <button
+                      type="button"
+                      class="ax-mini-btn is-danger"
+                      onclick={() => reviewThread(thread.id, 'rejected')}
+                    >
+                      Reject
                     </button>
                   {/if}
-                {:else if canEdit && config.onReviewAnnotation && thread.status === 'open'}
-                  <button
-                    type="button"
-                    class="ax-mini-btn is-primary"
-                    onclick={() => reviewThread(thread.id, 'accepted')}
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    class="ax-mini-btn"
-                    onclick={() => reviewThread(thread.id, 'revised')}
-                  >
-                    Revise
-                  </button>
-                  <button
-                    type="button"
-                    class="ax-mini-btn is-danger"
-                    onclick={() => reviewThread(thread.id, 'rejected')}
-                  >
-                    Reject
-                  </button>
-                {/if}
-                {#if canComment && config.onReplyAnnotation}
-                  <button
-                    type="button"
-                    class="ax-mini-btn"
-                    onclick={() => {
-                      replyOpenFor = thread.id;
-                      replyBody = '';
-                    }}
-                  >
-                    Reply
-                  </button>
-                {/if}
-                {#if canEdit && config.onDeleteAnnotation}
-                  <button
-                    type="button"
-                    class="ax-mini-btn is-danger"
-                    onclick={() => deleteThread(thread.id)}
-                  >
-                    Delete
-                  </button>
-                {/if}
-              </div>
+                  {#if canComment && config.onReplyAnnotation}
+                    <button
+                      type="button"
+                      class="ax-mini-btn"
+                      onclick={() => {
+                        replyOpenFor = thread.id;
+                        replyBody = '';
+                        void tick().then(() => scheduleLayoutCards());
+                      }}
+                    >
+                      Reply
+                    </button>
+                  {/if}
+                  {#if canEdit && config.onDeleteAnnotation}
+                    <button
+                      type="button"
+                      class="ax-mini-btn is-danger"
+                      onclick={() => deleteThread(thread.id)}
+                    >
+                      Delete
+                    </button>
+                  {/if}
+                </div>
+              {/if}
             {/if}
           </div>
         {/each}

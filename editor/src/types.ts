@@ -305,6 +305,7 @@ export interface EditorConfig {
     suffix?: string | null;
     rel_start?: string | null;
     rel_end?: string | null;
+    save_global?: boolean;
   }) => Promise<AnnotationRecord | unknown>;
   onReviewAnnotation?: (
     id: string,

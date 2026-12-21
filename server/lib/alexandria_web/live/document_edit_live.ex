@@ -184,6 +184,12 @@ defmodule AlexandriaWeb.DocumentEditLive do
             ann
           end
 
+        if params["save_global"] == true and ann.kind == "definition" and
+             ann.status in ["accepted", "revised"] and
+             socket.assigns.role in [:author, :editor] do
+          _ = Glossary.promote_annotation(user, fresh_doc, ann)
+        end
+
         ann = Alexandria.Repo.preload(ann, [:author, :reviewer])
         broadcast_annotations(socket.assigns.topic, doc.id)
         {:reply, %{ok: true, annotation: serialize_annotation(ann)}, assign(socket, :doc, fresh_doc)}
@@ -244,6 +250,11 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
         case Annotations.review(user, doc, ann, attrs) do
           {:ok, updated} ->
+            if params["promote_global"] == true and updated.kind == "definition" and
+                 updated.status in ["accepted", "revised"] do
+              _ = Glossary.promote_annotation(user, doc, updated)
+            end
+
             updated = Alexandria.Repo.preload(updated, [:author, :reviewer])
             broadcast_annotations(socket.assigns.topic, doc.id)
             {:reply, %{ok: true, annotation: serialize_annotation(updated)}, socket}

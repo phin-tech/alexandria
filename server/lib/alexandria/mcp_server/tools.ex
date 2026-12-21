@@ -1274,7 +1274,7 @@ defmodule Alexandria.MCPServer.Tools do
   # 26. alexandria_propose_global_definition
   # ---------------------------------------------------------------------------
   defmodule ProposeGlobalDefinition do
-    @moduledoc "Propose a shared global glossary term (lands as `proposed` at /glossary for one-click approval). Requires bearer auth."
+    @moduledoc "Add or propose a shared global glossary term. Auto-approves when the caller is an editor/author on `document_id` in direct mode (or an admin); otherwise lands as `proposed` at /glossary. Requires bearer auth."
 
     use Anubis.Server.Component, type: :tool, name: "alexandria_propose_global_definition"
 
@@ -1294,20 +1294,27 @@ defmodule Alexandria.MCPServer.Tools do
           :bearer ->
             user = frame.assigns[:current_user]
 
-            source_doc_id =
+            {source_doc_id, can_auto_approve?} =
               case Tools.get_arg(params, :document_id) do
-                nil -> nil
+                nil ->
+                  {nil, user.is_admin == true}
+
                 id ->
                   case Documents.authorize_read(user, id) do
-                    {:ok, d} -> d.id
-                    _ -> nil
+                    {:ok, d} ->
+                      {d.id, (Documents.can_edit?(user, d) and d.review_mode != "review") or user.is_admin == true}
+
+                    _ ->
+                      {nil, user.is_admin == true}
                   end
               end
+
+            status = if can_auto_approve?, do: "approved", else: "proposed"
 
             case Glossary.upsert_term(user, %{
                    "term" => Tools.get_arg(params, :term),
                    "definition" => Tools.get_arg(params, :definition),
-                   "status" => "proposed",
+                   "status" => status,
                    "source_document_id" => source_doc_id
                  }) do
               {:ok, term} ->

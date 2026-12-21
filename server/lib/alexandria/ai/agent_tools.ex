@@ -72,7 +72,7 @@ defmodule Alexandria.AI.AgentTools do
       ReqLLM.tool(
         name: "propose_global_definition",
         description:
-          "Propose a term for Alexandria's shared global glossary (lands as `proposed` at /glossary for one-click human approval before highlighting across all documents).",
+          "Add or propose a term for Alexandria's shared global glossary. For authors/editors in direct mode, it is approved immediately and highlights across all documents; otherwise it lands as `proposed` at /glossary for one-click approval.",
         parameter_schema: [
           term: [type: :string, required: true, doc: "Exact term or acronym"],
           definition: [type: :string, required: true, doc: "Concise, reusable plain-English definition"]
@@ -258,19 +258,25 @@ defmodule Alexandria.AI.AgentTools do
       "propose_global_definition" ->
         term = clean(args["term"] || ann.anchor_quote)
         meaning = clean(args["definition"])
+        auto_approve? = Documents.can_edit?(user, doc) and doc.review_mode != "review"
+        status = if auto_approve?, do: "approved", else: "proposed"
 
         if term != "" and meaning != "" do
           case Glossary.upsert_term(user, %{
                  "term" => term,
                  "definition" => meaning,
-                 "status" => "proposed",
+                 "status" => status,
                  "source_document_id" => doc.id
                }) do
             {:ok, t} ->
-              {:write, "Proposed global glossary term \"#{t.term}\" (approve at /glossary)."}
+              if t.status == "approved" do
+                {:write, "Added \"#{t.term}\" to the global glossary (auto-approved)."}
+              else
+                {:write, "Proposed global glossary term \"#{t.term}\" (approve at /glossary)."}
+              end
 
             {:error, r} ->
-              {:write, "Failed to propose global definition: #{inspect(r)}"}
+              {:write, "Failed to save global definition: #{inspect(r)}"}
           end
         else
           {:write, "Skipped propose_global_definition: term and definition are required."}

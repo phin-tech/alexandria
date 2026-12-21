@@ -137,6 +137,7 @@
   let composerKind: 'comment' | 'revision' | 'definition' = $state('comment');
   let composerTerm = $state('');
   let composerBody = $state('');
+  let composerSaveGlobal = $state(false);
   let composerSubmitting = $state(false);
   let composerExpanded = $state(false);
   let composerTop: number | null = $state(null);
@@ -631,6 +632,7 @@
     composerKind = 'comment';
     composerTerm = composerAnchor.anchor_quote.trim().slice(0, 120);
     composerBody = '';
+    composerSaveGlobal = false;
     activeAnnotationId = null;
     pushAnnotationsToPlugin();
     void tick().then(() => {
@@ -657,6 +659,7 @@
         suffix: composerAnchor.suffix,
         rel_start: composerAnchor.rel_start,
         rel_end: composerAnchor.rel_end,
+        save_global: composerKind === 'definition' && canEdit && composerSaveGlobal,
       });
       let toastMsg = 'Comment added';
       if (created && typeof created === 'object' && 'id' in created) {
@@ -684,13 +687,16 @@
     }
   }
 
-  async function reviewThread(id: string, status: string) {
+  async function reviewThread(id: string, status: string, extra?: Record<string, unknown>) {
     if (!config.onReviewAnnotation) return;
     try {
-      await config.onReviewAnnotation(id, status);
+      await config.onReviewAnnotation(id, status, extra);
       annotations = annotations.map((a) => (a.id === id ? { ...a, status } : a));
       pushAnnotationsToPlugin();
       scheduleLayoutCards();
+      if (extra?.promote_global) {
+        showToast('Accepted & saved to global glossary');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Review action failed', { error: true });
     }
@@ -1512,6 +1518,12 @@
                 bind:value={composerTerm}
                 aria-label="Definition term"
               />
+              {#if canEdit}
+                <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.78rem;color:var(--ax-muted,#64748b);margin:0.15rem 0 0.35rem;cursor:pointer;">
+                  <input type="checkbox" bind:checked={composerSaveGlobal} />
+                  Also save globally
+                </label>
+              {/if}
             {/if}
             <textarea
               bind:this={composerTextareaEl}
@@ -1730,6 +1742,15 @@
                     >
                       Accept
                     </button>
+                    {#if thread.kind === 'definition' && config.onPromoteGlobal}
+                      <button
+                        type="button"
+                        class="ax-mini-btn"
+                        onclick={() => reviewThread(thread.id, 'accepted', { promote_global: true })}
+                      >
+                        Accept &amp; global
+                      </button>
+                    {/if}
                     <button
                       type="button"
                       class="ax-mini-btn"
@@ -1839,6 +1860,12 @@
             bind:value={composerTerm}
             aria-label="Definition term"
           />
+          {#if canEdit}
+            <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;color:var(--ax-muted,#64748b);margin:0.1rem 0 0.45rem;cursor:pointer;">
+              <input type="checkbox" bind:checked={composerSaveGlobal} />
+              Also save to global glossary (auto-highlights across all docs)
+            </label>
+          {/if}
         {/if}
 
         <textarea

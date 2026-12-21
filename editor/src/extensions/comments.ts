@@ -422,6 +422,16 @@ function buildDecorations(
     ];
     if (isActive) classes.push('is-active');
 
+    const isRedline =
+      ann.kind === 'revision' && (ann.status === 'open' || ann.status === 'revised');
+    const proposedText = (ann.resolution_body ?? ann.body ?? '').trim();
+    const showInlineSuggestion =
+      isRedline && proposedText.length > 0 && !/^\s*@agent\b/i.test(proposedText);
+
+    if (showInlineSuggestion) {
+      classes.push('alexandria-redline-del');
+    }
+
     decos.push(
       Decoration.inline(range.from, range.to, {
         class: classes.join(' '),
@@ -429,6 +439,28 @@ function buildDecorations(
         'data-annotation-status': ann.status || 'open',
       }),
     );
+
+    if (showInlineSuggestion) {
+      const display = proposedText.length > 220 ? `${proposedText.slice(0, 219)}…` : proposedText;
+      const annId = ann.id;
+      decos.push(
+        Decoration.widget(
+          range.to,
+          () => {
+            const span = document.createElement('span');
+            span.className = isActive
+              ? 'alexandria-redline-ins is-active'
+              : 'alexandria-redline-ins';
+            span.setAttribute('data-annotation-id', annId);
+            span.setAttribute('title', 'Proposed revision (click to review)');
+            span.setAttribute('contenteditable', 'false');
+            span.textContent = display;
+            return span;
+          },
+          { side: 1, key: `redline-${annId}-${display.length}` },
+        ),
+      );
+    }
   }
 
   // Auto-link matching occurrences of defined terms across the prose (non-mutating Decorations)

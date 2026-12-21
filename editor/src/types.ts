@@ -250,6 +250,7 @@ export interface AnnotationRecord {
   term?: string | null;
   title?: string | null;
   body: string;
+  resolution_body?: string | null;
   author_label?: string | null;
   origin_label?: string | null;
   parent_id?: string | null;

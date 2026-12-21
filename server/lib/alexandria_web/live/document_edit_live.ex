@@ -75,6 +75,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
            |> assign(:version, version)
            |> assign(:role, role)
            |> assign(:role_name, Documents.role_name(role))
+           |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
            |> assign(:editor_config_json, Jason.encode!(config))}
         end
 
@@ -292,6 +293,16 @@ defmodule AlexandriaWeb.DocumentEditLive do
   @impl true
   def render(assigns) do
     ~H"""
+    <nav :if={length(@tabs) > 1} class="ax-tab-bar" aria-label="Document tabs" style="display:flex;align-items:center;gap:0.25rem;padding:0.4rem 1rem;border-bottom:1px solid var(--border,#e2e8f0);background:var(--surface,#fff);overflow-x:auto;">
+      <a
+        :for={tab <- @tabs}
+        href={~p"/documents/#{Documents.public_id(tab)}"}
+        style={"padding:0.3rem 0.75rem;border-radius:6px;font-size:0.84rem;text-decoration:none;white-space:nowrap;#{if tab.id == @doc.id, do: "background:var(--accent-bg,#eff6ff);color:var(--accent,#1d4ed8);font-weight:600;", else: "color:var(--ink-muted,#64748b);"}"}
+      >
+        <%= tab.title %>
+      </a>
+      <a :if={@role in [:author, :editor]} href={~p"/documents/#{@pub_id}/manage#subpages"} style="padding:0.3rem 0.6rem;font-size:0.8rem;color:var(--ink-muted,#64748b);text-decoration:none;white-space:nowrap;">+ Tab</a>
+    </nav>
     <div id="tiptap-editor-config" data-config={@editor_config_json} hidden></div>
     <div
       id={"tiptap-editor-#{@doc.id}"}
@@ -365,6 +376,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
       term: a.term,
       title: a.title,
       body: a.body,
+      resolution_body: a.resolution_body,
       author_label: author_label,
       origin_label: origin_label,
       parent_id: a.parent_id,

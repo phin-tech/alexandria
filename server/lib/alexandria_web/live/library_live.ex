@@ -135,6 +135,7 @@ defmodule AlexandriaWeb.LibraryLive do
                 <span :if={doc.kind == "html"} class="kind-badge-html">HTML</span>
                 <span :if={doc.kind == "markdown"} class="kind-badge-md">MD</span>
                 <span :if={doc.is_template} class="tag" style="background:rgba(124,58,237,0.12);color:#6d28d9;">Template</span>
+                <span :if={doc.parent_document_id} class="tag">↳ Subpage</span>
                 <span :if={doc.folder && doc.folder != ""} class="tag">📁 <%= doc.folder %></span>
                 <span :if={doc.tags != []} class="doc-row-tags">
                   <%= for tag <- doc.tags do %>

@@ -45,6 +45,9 @@ defmodule AlexandriaWeb.DocumentManageLive do
            |> assign(:new_share_url, nil)
            |> assign(:new_invite_url, nil)
            |> assign(:backlinks, Documents.find_backlinks(user, doc))
+           |> assign(:subpages, Documents.list_subpages(user, doc))
+           |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
+           |> assign(:candidate_parents, if(role == :author, do: Documents.list_accessible(user) |> Enum.reject(&(&1.id == doc.id or &1.parent_document_id == doc.id)), else: []))
            |> assign(:open_count, Annotations.count_open(doc))
            |> assign(:incorporatable_count, Annotations.count_incorporatable(doc))}
         end
@@ -269,6 +272,65 @@ defmodule AlexandriaWeb.DocumentManageLive do
 
       {:error, _} ->
         {:noreply, put_flash(socket, :error, "Sign in to duplicate this document.")}
+    end
+  end
+
+  @impl true
+  def handle_event("create_subpage", %{"title" => raw_title}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+    title = String.trim(raw_title || "")
+
+    cond do
+      not Documents.can_edit?(user, doc) ->
+        {:noreply, put_flash(socket, :error, "Only authors or editors can add subpages.")}
+
+      title == "" ->
+        {:noreply, put_flash(socket, :error, "Subpage title is required.")}
+
+      true ->
+        root_id = doc.parent_document_id || doc.id
+        md = "# #{title}\n\nStart writing this tab here.\n"
+
+        case Publishing.publish_new(user, %{
+               "kind" => "markdown",
+               "markdown" => md,
+               "title" => title,
+               "visibility" => doc.visibility,
+               "provenance" => %{"notes" => "Subpage of #{Documents.public_id(doc)}"}
+             }) do
+          {:ok, %{document: child}} ->
+            {:ok, _} = Documents.update_metadata(child, %{parent_document_id: root_id, folder: doc.folder})
+
+            {:noreply,
+             socket
+             |> put_flash(:info, "Created tab \"#{title}\".")
+             |> redirect(to: ~p"/documents/#{Documents.public_id(child)}")}
+
+          {:error, reason} ->
+            {:noreply, put_flash(socket, :error, "Could not create subpage: #{inspect(reason)}")}
+        end
+    end
+  end
+
+  @impl true
+  def handle_event("set_parent", %{"parent_id" => parent_id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    case Documents.set_parent_document(user, doc, parent_id) do
+      {:ok, updated} ->
+        {:noreply,
+         socket
+         |> assign(:doc, updated)
+         |> assign(:tabs, Documents.list_sibling_tabs(user, updated))
+         |> put_flash(:info, "Parent document updated.")}
+
+      {:error, :cycle} ->
+        {:noreply, put_flash(socket, :error, "Cannot create a circular parent/child relationship.")}
+
+      {:error, _} ->
+        {:noreply, put_flash(socket, :error, "Could not update parent document.")}
     end
   end
 
@@ -563,6 +625,32 @@ defmodule AlexandriaWeb.DocumentManageLive do
             <span class="mono" style="font-size:0.74rem;">v<%= bl.latest_version %></span>
           </a>
         </div>
+      </div>
+
+      <div id="subpages" class="side-card">
+        <h2 class="side-title">Subpages &amp; Tabs (<%= length(@tabs) %>)</h2>
+        <div class="version-list" style="margin-bottom:0.65rem;">
+          <a
+            :for={t <- @tabs}
+            href={~p"/documents/#{Documents.public_id(t)}"}
+            class={"version-item #{if t.id == @doc.id, do: "version-item-active"}"}
+          >
+            <span><%= if t.parent_document_id, do: "↳ ", else: "" %><%= t.title %></span>
+            <span class="mono" style="font-size:0.72rem;">v<%= t.latest_version %></span>
+          </a>
+        </div>
+        <form :if={@can_edit} phx-submit="create_subpage" class="collab-form">
+          <input type="text" name="title" placeholder="New tab / subpage title" class="input" required />
+          <button type="submit" class="btn btn-primary btn-sm">+ Add subpage tab</button>
+        </form>
+        <form :if={@can_manage and @candidate_parents != []} phx-submit="set_parent" class="collab-form" style="margin-top:0.75rem;border-top:1px solid var(--border);padding-top:0.6rem;">
+          <label style="font-size:0.78rem;color:var(--ink-muted);">Nest under parent document</label>
+          <select name="parent_id" class="select">
+            <option value="" selected={is_nil(@doc.parent_document_id)}>None (top-level)</option>
+            <option :for={p <- @candidate_parents} value={p.id} selected={@doc.parent_document_id == p.id}><%= p.title %></option>
+          </select>
+          <button type="submit" class="btn btn-sm">Update parent</button>
+        </form>
       </div>
 
       <div class="side-card">

@@ -24,6 +24,8 @@ defmodule Alexandria.Documents.Document do
     field :is_template, :boolean, default: false
     field :webhook_url, :string
     field :forked_from_id, :binary_id
+    field :parent_document_id, :binary_id
+    field :sort_order, :integer, default: 0
     field :latest_version, :integer, default: 0
     field :status, :string, default: "published"
 
@@ -50,6 +52,8 @@ defmodule Alexandria.Documents.Document do
       :is_template,
       :webhook_url,
       :forked_from_id,
+      :parent_document_id,
+      :sort_order,
       :latest_version,
       :status
     ])
@@ -84,7 +88,7 @@ defmodule Alexandria.Documents.Document do
 
   def metadata_changeset(document, attrs) do
     document
-    |> cast(attrs, [:folder, :is_template, :webhook_url])
+    |> cast(attrs, [:folder, :is_template, :webhook_url, :parent_document_id, :sort_order])
     |> update_change(:folder, fn
       nil -> nil
       f ->

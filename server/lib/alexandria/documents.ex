@@ -349,6 +349,74 @@ defmodule Alexandria.Documents do
     |> Enum.sort()
   end
 
+  # ---------------------------------------------------------------------------
+  # Subpages / Multi-Tab Documents
+  # ---------------------------------------------------------------------------
+
+  @doc """
+  Lists accessible child subpages/tabs directly under `parent_doc`, ordered
+  by `sort_order` then creation time.
+  """
+  def list_subpages(user_or_nil, %Document{id: parent_id}) do
+    user_or_nil
+    |> list_accessible(%{"status" => "all"})
+    |> Enum.filter(&(&1.parent_document_id == parent_id))
+    |> Enum.sort_by(&{&1.sort_order || 0, &1.inserted_at})
+  end
+
+  @doc """
+  Returns the full multi-tab group (`[root | subpages]`) containing `doc`.
+  If `doc` has no parent and no subpages, returns `[doc]`.
+  """
+  def list_sibling_tabs(user_or_nil, %Document{} = doc) do
+    root =
+      case doc.parent_document_id do
+        pid when is_binary(pid) ->
+          case get_document(pid) do
+            %Document{} = p -> if can_read?(user_or_nil, p), do: p, else: doc
+            _ -> doc
+          end
+
+        _ ->
+          doc
+      end
+
+    children = list_subpages(user_or_nil, root)
+    [root | children]
+  end
+
+  @doc """
+  Attaches or detaches `doc` under `parent_id_or_nil` (with cycle guard).
+  """
+  def set_parent_document(%User{} = actor, %Document{} = doc, parent_id_or_nil) do
+    cond do
+      not can_manage?(actor, doc) ->
+        {:error, :forbidden}
+
+      is_nil(parent_id_or_nil) or parent_id_or_nil == "" ->
+        update_metadata(doc, %{parent_document_id: nil})
+
+      true ->
+        case get_document(parent_id_or_nil) do
+          nil ->
+            {:error, :parent_not_found}
+
+          %Document{id: same_id} when same_id == doc.id ->
+            {:error, :cycle}
+
+          %Document{parent_document_id: p_parent} when p_parent == doc.id ->
+            {:error, :cycle}
+
+          %Document{} = parent ->
+            if can_edit?(actor, parent) do
+              update_metadata(doc, %{parent_document_id: parent.id})
+            else
+              {:error, :forbidden}
+            end
+        end
+    end
+  end
+
   def update_metadata(%Document{} = doc, attrs) when is_map(attrs) do
     doc
     |> Document.metadata_changeset(attrs)

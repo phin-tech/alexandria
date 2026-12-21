@@ -38,6 +38,8 @@ defmodule AlexandriaWeb.API.Presenters do
       folder: d.folder,
       is_template: d.is_template || false,
       forked_from_id: d.forked_from_id,
+      parent_document_id: d.parent_document_id,
+      sort_order: d.sort_order || 0,
       latest_version: d.latest_version,
       status: d.status,
       inserted_at: iso(d.inserted_at),

@@ -60,7 +60,6 @@ defmodule Alexandria.Documents.DocumentVersion do
       :title,
       :content_sha256,
       :node_count,
-      :xml_key,
       :ast_key,
       :manifest_key,
       :rendered_key,

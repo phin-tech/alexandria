@@ -28,6 +28,7 @@ defmodule AlexandriaWeb.API.Presenters do
     base = %{
       id: d.id,
       slug: d.slug,
+      kind: d.kind || "xml",
       owner_id: d.owner_id,
       title: d.title,
       subtitle: d.subtitle,

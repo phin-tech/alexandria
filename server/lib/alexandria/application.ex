@@ -5,7 +5,7 @@ defmodule Alexandria.Application do
 
   @impl true
   def start(_type, _args) do
-    children = [
+    base_children = [
       Alexandria.Repo,
       {Phoenix.PubSub, name: Alexandria.PubSub},
       {Registry, keys: :unique, name: Alexandria.YDocRegistry},
@@ -13,6 +13,15 @@ defmodule Alexandria.Application do
       {Alexandria.MCPServer, transport: {:streamable_http, start: true}},
       AlexandriaWeb.Endpoint
     ]
+
+    children =
+      case Application.get_env(:alexandria, :sandbox_server) do
+        opts when is_list(opts) ->
+          base_children ++ [{Bandit, [plug: AlexandriaWeb.SandboxPlug] ++ opts}]
+
+        _ ->
+          base_children
+      end
 
     opts = [strategy: :one_for_one, name: Alexandria.Supervisor]
     Supervisor.start_link(children, opts)

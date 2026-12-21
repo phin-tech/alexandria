@@ -16,6 +16,7 @@ defmodule Alexandria.Publishing do
   alias Alexandria.XML.{Incorporator, SvgSanitizer, Validator}
 
   @max_asset_bytes 10 * 1024 * 1024
+  @max_html_bytes 25 * 1024 * 1024
   @allowed_content_types ~w(
     image/png
     image/jpeg
@@ -35,8 +36,20 @@ defmodule Alexandria.Publishing do
 
   @doc """
   Publishes a brand-new document (creates version 1).
+  Supports semantic XML (`kind: "xml"`, default) and self-contained interactive HTML reports (`kind: "html"`).
   """
   def publish_new(%User{} = user, attrs) when is_map(attrs) do
+    kind = Map.get(attrs, "kind") || Map.get(attrs, :kind)
+    html = Map.get(attrs, "html") || Map.get(attrs, :html)
+
+    if kind == "html" or (is_binary(html) and html != "") do
+      publish_new_html(user, attrs)
+    else
+      publish_new_xml(user, attrs)
+    end
+  end
+
+  defp publish_new_xml(%User{} = user, attrs) do
     xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
     visibility = Map.get(attrs, "visibility") || Map.get(attrs, :visibility) || "private"
     slug = blank_to_nil(Map.get(attrs, "slug") || Map.get(attrs, :slug))
@@ -67,7 +80,45 @@ defmodule Alexandria.Publishing do
                user,
                now
              ) do
-        persist_new_document(doc_id, version_id, user, slug, visibility, validated, artifacts, provenance, context, assets, now)
+        persist_new_document(doc_id, version_id, user, slug, "xml", visibility, validated, artifacts, provenance, context, assets, now)
+      end
+    end
+  end
+
+  @doc """
+  Publishes a brand-new interactive self-contained HTML report (version 1).
+  Rendered exclusively in an isolated sandbox origin with `sandbox="allow-scripts"`.
+  """
+  def publish_new_html(%User{} = user, attrs) when is_map(attrs) do
+    html = Map.get(attrs, "html") || Map.get(attrs, :html)
+    visibility = Map.get(attrs, "visibility") || Map.get(attrs, :visibility) || "private"
+    slug = blank_to_nil(Map.get(attrs, "slug") || Map.get(attrs, :slug))
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+
+    with {:ok, html_bytes} <- validate_html_payload(html),
+         :ok <- validate_visibility(visibility),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context) do
+      doc_id = Ecto.UUID.generate()
+      version_id = Ecto.UUID.generate()
+      version_num = 1
+      now = DateTime.utc_now()
+      validated = build_html_validated(doc_id, html_bytes, attrs, slug)
+
+      with {:ok, artifacts} <-
+             build_and_store_html_artifacts(
+               doc_id,
+               version_num,
+               html_bytes,
+               validated,
+               visibility,
+               provenance,
+               context,
+               user,
+               now
+             ) do
+        persist_new_document(doc_id, version_id, user, slug, "html", visibility, validated, artifacts, provenance, context, [], now)
       end
     end
   end
@@ -79,7 +130,11 @@ defmodule Alexandria.Publishing do
     if not Documents.can_edit?(user, doc) do
       {:error, :forbidden}
     else
-      do_publish_version(user, doc, attrs, [])
+      if doc.kind == "html" do
+        do_publish_html_version(user, doc, attrs)
+      else
+        do_publish_version(user, doc, attrs, [])
+      end
     end
   end
 
@@ -309,7 +364,217 @@ defmodule Alexandria.Publishing do
     end
   end
 
-  defp persist_new_document(doc_id, version_id, user, slug, visibility, validated, artifacts, provenance, context, _assets, now) do
+  defp do_publish_html_version(user, doc, attrs) do
+    html = Map.get(attrs, "html") || Map.get(attrs, :html)
+    raw_provenance = Map.get(attrs, "provenance") || Map.get(attrs, :provenance)
+    raw_context = Map.get(attrs, "context") || Map.get(attrs, :context)
+
+    with {:ok, html_bytes} <- validate_html_payload(html),
+         {:ok, provenance} <- normalize_provenance(raw_provenance),
+         {:ok, context} <- normalize_context(raw_context) do
+      now = DateTime.utc_now()
+      version_id = Ecto.UUID.generate()
+      version_num = doc.latest_version + 1
+      fallback_attrs = Map.put_new(attrs, "title", doc.title)
+      validated = build_html_validated(doc.id, html_bytes, fallback_attrs, doc.slug)
+
+      with {:ok, artifacts} <-
+             build_and_store_html_artifacts(
+               doc.id,
+               version_num,
+               html_bytes,
+               validated,
+               doc.visibility,
+               provenance,
+               context,
+               user,
+               now
+             ) do
+        persist_new_version(
+          doc,
+          version_id,
+          version_num,
+          user,
+          validated,
+          artifacts,
+          provenance,
+          context,
+          [],
+          now,
+          []
+        )
+      end
+    end
+  end
+
+  defp validate_html_payload(html) when is_binary(html) do
+    cond do
+      byte_size(html) == 0 ->
+        {:error, [%{code: "empty_html", message: "HTML payload cannot be empty", path: "html", line: nil}]}
+
+      byte_size(html) > @max_html_bytes ->
+        {:error, [%{code: "html_too_large", message: "HTML report exceeds 25 MiB limit", path: "html", line: nil}]}
+
+      not String.valid?(html) ->
+        {:error, [%{code: "invalid_encoding", message: "HTML report must be valid UTF-8", path: "html", line: nil}]}
+
+      String.contains?(html, <<0>>) ->
+        {:error, [%{code: "invalid_html", message: "HTML report contains null bytes", path: "html", line: nil}]}
+
+      true ->
+        {:ok, html}
+    end
+  end
+
+  defp validate_html_payload(_),
+    do: {:error, [%{code: "missing_html", message: "Provide an HTML document in the html field", path: "html", line: nil}]}
+
+  defp build_html_validated(doc_id, html_bytes, attrs, slug) do
+    extracted_title = extract_html_title(html_bytes)
+    explicit_title = blank_to_nil(Map.get(attrs, "title") || Map.get(attrs, :title))
+    title = explicit_title || extracted_title || slug || "Untitled Report"
+    subtitle = blank_to_nil(Map.get(attrs, "subtitle") || Map.get(attrs, :subtitle))
+    summary = blank_to_nil(Map.get(attrs, "summary") || Map.get(attrs, :summary))
+    tags = normalize_string_list(Map.get(attrs, "tags") || Map.get(attrs, :tags))
+    authors = normalize_string_list(Map.get(attrs, "authors") || Map.get(attrs, :authors))
+    status = Map.get(attrs, "status") || Map.get(attrs, :status) || "published"
+    status = if status in ["draft", "review", "published"], do: status, else: "published"
+    sha = sha256_hex(html_bytes)
+
+    ast = %{
+      "version" => "1.0",
+      "kind" => "html",
+      "id" => slug || doc_id,
+      "lang" => "en",
+      "title" => title,
+      "subtitle" => subtitle,
+      "summary" => summary,
+      "meta" => %{
+        "status" => status,
+        "tags" => tags,
+        "authors" => authors
+      },
+      "sections" => [],
+      "references" => []
+    }
+
+    %{
+      ast: ast,
+      node_count: 1,
+      content_sha256: sha,
+      summary_text: summary
+    }
+  end
+
+  defp extract_html_title(html) do
+    case Regex.run(~r/<title[^>]*>(.*?)<\/title>/is, html) do
+      [_, raw_title] ->
+        raw_title
+        |> String.replace(~r/\s+/, " ")
+        |> String.replace("&amp;", "&")
+        |> String.replace("&lt;", "<")
+        |> String.replace("&gt;", ">")
+        |> String.replace("&quot;", "\"")
+        |> String.replace("&#39;", "'")
+        |> String.replace("&#x27;", "'")
+        |> String.trim()
+        |> blank_to_nil()
+        |> case do
+          nil -> nil
+          t -> String.slice(t, 0, 200)
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp normalize_string_list(nil), do: []
+  defp normalize_string_list(""), do: []
+
+  defp normalize_string_list(str) when is_binary(str) do
+    case Jason.decode(str) do
+      {:ok, list} when is_list(list) ->
+        normalize_string_list(list)
+
+      _ ->
+        str
+        |> String.split(",")
+        |> Enum.map(&String.trim/1)
+        |> Enum.reject(&(&1 == ""))
+    end
+  end
+
+  defp normalize_string_list(list) when is_list(list) do
+    list
+    |> Enum.map(fn item -> item |> to_string() |> String.trim() end)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  defp normalize_string_list(_), do: []
+
+  defp build_and_store_html_artifacts(doc_id, version_num, html_bytes, validated, visibility, provenance, context, user, now) do
+    ast = validated.ast
+    meta = ast["meta"] || %{}
+    status = meta["status"] || "published"
+    tags = meta["tags"] || []
+    authors = meta["authors"] || []
+    sha = validated.content_sha256
+
+    manifest = %{
+      "manifest_version" => "1.0",
+      "schema_version" => "1.0",
+      "format" => "html",
+      "interactive" => true,
+      "document_id" => doc_id,
+      "version" => version_num,
+      "title" => ast["title"],
+      "subtitle" => ast["subtitle"],
+      "summary" => validated.summary_text,
+      "visibility" => visibility,
+      "tags" => tags,
+      "authors" => authors,
+      "status" => status,
+      "content_sha256" => sha,
+      "rendered_sha256" => sha,
+      "node_count" => 1,
+      "created_at" => DateTime.to_iso8601(now),
+      "created_by" => user.email,
+      "provenance" => provenance,
+      "context" => context,
+      "assets" => []
+    }
+
+    with {:ok, ast_json} <- Jason.encode(ast, pretty: true),
+         {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
+      prefix = "documents/#{doc_id}/v#{version_num}"
+      ast_key = "#{prefix}/ast.json"
+      manifest_key = "#{prefix}/manifest.json"
+      rendered_key = "#{prefix}/rendered.html"
+
+      with :ok <- Storage.put(ast_key, ast_json, content_type: "application/json"),
+           :ok <- Storage.put(manifest_key, manifest_json, content_type: "application/json"),
+           :ok <- Storage.put(rendered_key, html_bytes, content_type: "text/html") do
+        {:ok,
+         %{
+           version: version_num,
+           status: status,
+           tags: tags,
+           authors: authors,
+           rendered_sha256: sha,
+           xml_key: nil,
+           ast_key: ast_key,
+           manifest_key: manifest_key,
+           rendered_key: rendered_key,
+           manifest: manifest,
+           stored_assets: []
+         }}
+      end
+    end
+  end
+
+  defp persist_new_document(doc_id, version_id, user, slug, kind, visibility, validated, artifacts, provenance, context, _assets, now) do
     ast = validated.ast
     resolved_slug = slug || generate_unique_slug(ast)
 
@@ -318,6 +583,7 @@ defmodule Alexandria.Publishing do
         Document.create_changeset(%Document{}, %{
           id: doc_id,
           slug: resolved_slug,
+          kind: kind,
           owner_id: user.id,
           title: ast["title"],
           subtitle: ast["subtitle"],

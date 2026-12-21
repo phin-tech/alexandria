@@ -18,6 +18,16 @@ if storage_dir = System.get_env("ALEXANDRIA_STORAGE_DIR") do
   config :alexandria, :storage_dir, storage_dir
 end
 
+if sandbox_origin = System.get_env("ALEXANDRIA_SANDBOX_URL") do
+  config :alexandria, :sandbox_origin, sandbox_origin
+end
+
+if sandbox_port = System.get_env("SANDBOX_PORT") do
+  config :alexandria, :sandbox_server,
+    ip: {0, 0, 0, 0},
+    port: String.to_integer(sandbox_port)
+end
+
 # Optional OAuth 2.0 / OIDC SSO (Okta, Entra ID, Google Workspace, Keycloak)
 if oidc_issuer = System.get_env("OIDC_ISSUER") do
   config :alexandria, :oidc,

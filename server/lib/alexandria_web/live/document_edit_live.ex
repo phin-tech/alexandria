@@ -20,6 +20,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
     statics: AlexandriaWeb.static_paths()
 
   alias Alexandria.{Annotations, Documents, YDoc}
+  alias AlexandriaWeb.ReportComponents
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -29,46 +30,53 @@ defmodule AlexandriaWeb.DocumentEditLive do
     case Documents.authorize_role(user, id, required) do
       {:ok, doc, role} ->
         version = Documents.get_version(doc, "latest")
-        ast = load_ast(doc, version)
-        pub_id = Documents.public_id(doc)
-        annotations = serialized_annotations(doc)
         topic = YDoc.topic(doc)
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)
         end
 
-        user_payload =
-          if user do
-            %{id: user.id, name: user.name || user.email}
-          else
-            %{id: "anon", name: "Viewer"}
-          end
+        if doc.kind == "html" and not is_nil(version) do
+          versions = Documents.list_versions(doc)
+          {:ok, ReportComponents.assign_report(socket, doc, version, versions, role)}
+        else
+          ast = load_ast(doc, version)
+          pub_id = Documents.public_id(doc)
+          annotations = serialized_annotations(doc)
 
-        config = %{
-          docId: doc.id,
-          pubId: pub_id,
-          role: Documents.role_name(role),
-          user: user_payload,
-          socketUrl: "/collab",
-          version: if(version, do: version.version, else: doc.latest_version),
-          initialAst: ast,
-          annotations: annotations,
-          backUrl: ~p"/",
-          manageUrl: ~p"/documents/#{pub_id}/manage"
-        }
+          user_payload =
+            if user do
+              %{id: user.id, name: user.name || user.email}
+            else
+              %{id: "anon", name: "Viewer"}
+            end
 
-        {:ok,
-         socket
-         |> assign(:load_editor, true)
-         |> assign(:page_title, doc.title)
-         |> assign(:doc, doc)
-         |> assign(:pub_id, pub_id)
-         |> assign(:topic, topic)
-         |> assign(:version, version)
-         |> assign(:role, role)
-         |> assign(:role_name, Documents.role_name(role))
-         |> assign(:editor_config_json, Jason.encode!(config))}
+          config = %{
+            docId: doc.id,
+            pubId: pub_id,
+            role: Documents.role_name(role),
+            user: user_payload,
+            socketUrl: "/collab",
+            version: if(version, do: version.version, else: doc.latest_version),
+            initialAst: ast,
+            annotations: annotations,
+            backUrl: ~p"/",
+            manageUrl: ~p"/documents/#{pub_id}/manage"
+          }
+
+          {:ok,
+           socket
+           |> assign(:load_editor, true)
+           |> assign(:html_report?, false)
+           |> assign(:page_title, doc.title)
+           |> assign(:doc, doc)
+           |> assign(:pub_id, pub_id)
+           |> assign(:topic, topic)
+           |> assign(:version, version)
+           |> assign(:role, role)
+           |> assign(:role_name, Documents.role_name(role))
+           |> assign(:editor_config_json, Jason.encode!(config))}
+        end
 
       {:error, :unauthorized} ->
         {:ok,
@@ -97,10 +105,14 @@ defmodule AlexandriaWeb.DocumentEditLive do
   @impl true
   def handle_info({:annotations_updated, doc_id}, socket) do
     if doc_id == socket.assigns.doc.id do
-      {:noreply,
-       push_event(socket, "annotations_updated", %{
-         annotations: serialized_annotations(socket.assigns.doc)
-       })}
+      if socket.assigns[:html_report?] do
+        {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc))}
+      else
+        {:noreply,
+         push_event(socket, "annotations_updated", %{
+           annotations: serialized_annotations(socket.assigns.doc)
+         })}
+      end
     else
       {:noreply, socket}
     end
@@ -249,9 +261,33 @@ defmodule AlexandriaWeb.DocumentEditLive do
     end
   end
 
+  @impl true
+  def handle_event("report_" <> _ = event, params, socket) do
+    ReportComponents.handle_report_event(event, params, socket)
+  end
+
   # ---------------------------------------------------------------------------
   # Rendering
   # ---------------------------------------------------------------------------
+
+  @impl true
+  def render(%{html_report?: true} = assigns) do
+    ~H"""
+    <ReportComponents.html_report_viewer
+      doc={@doc}
+      pub_id={@pub_id}
+      version={@version}
+      versions={@versions}
+      sandbox_url={@sandbox_url}
+      role_name={@role_name}
+      can_comment={@can_comment}
+      current_user={@current_user}
+      comments={@report_comments}
+      comments_open={@comments_open}
+      replying_id={@report_replying_id}
+    />
+    """
+  end
 
   @impl true
   def render(assigns) do

@@ -8,9 +8,11 @@ defmodule Alexandria.Documents.Document do
   @valid_visibilities ~w(private shared)
   @valid_review_modes ~w(direct review)
   @valid_statuses ~w(draft review published archived)
+  @valid_kinds ~w(xml html)
 
   schema "documents" do
     field :slug, :string
+    field :kind, :string, default: "xml"
     belongs_to :owner, Alexandria.Accounts.User
     field :title, :string
     field :subtitle, :string
@@ -33,6 +35,7 @@ defmodule Alexandria.Documents.Document do
     |> cast(attrs, [
       :id,
       :slug,
+      :kind,
       :owner_id,
       :title,
       :subtitle,
@@ -42,9 +45,10 @@ defmodule Alexandria.Documents.Document do
       :latest_version,
       :status
     ])
-    |> validate_required([:owner_id, :title, :visibility, :latest_version, :status])
+    |> validate_required([:owner_id, :title, :visibility, :latest_version, :status, :kind])
     |> validate_inclusion(:visibility, @valid_visibilities)
     |> validate_inclusion(:status, @valid_statuses)
+    |> validate_inclusion(:kind, @valid_kinds)
     |> validate_slug()
     |> unique_constraint(:slug)
   end

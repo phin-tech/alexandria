@@ -7,6 +7,8 @@ defmodule AlexandriaWeb.PublishLive do
   def mount(params, _session, socket) do
     user = socket.assigns.current_user
     xml_mode = params["mode"] == "xml"
+    html_mode = params["mode"] == "html"
+    rich_mode = not xml_mode and not html_mode
 
     starter_ast = %{
       "version" => "1.0",
@@ -43,13 +45,24 @@ defmodule AlexandriaWeb.PublishLive do
       backUrl: ~p"/"
     }
 
+    page_title =
+      cond do
+        html_mode -> "Upload HTML Report"
+        xml_mode -> "Import XML"
+        true -> "New Document"
+      end
+
     socket =
       socket
-      |> assign(:page_title, if(xml_mode, do: "Import XML", else: "New Document"))
+      |> assign(:page_title, page_title)
       |> assign(:xml_mode, xml_mode)
-      |> assign(:load_editor, not xml_mode)
+      |> assign(:html_mode, html_mode)
+      |> assign(:load_editor, rich_mode)
       |> assign(:editor_config_json, Jason.encode!(editor_config))
       |> assign(:xml, "")
+      |> assign(:html_title, "")
+      |> assign(:html_tags, "")
+      |> assign(:html_summary, "")
       |> assign(:visibility, "private")
       |> assign(:slug, "")
       |> assign(:provenance_json, "")
@@ -57,8 +70,9 @@ defmodule AlexandriaWeb.PublishLive do
       |> assign(:validation_result, nil)
       |> assign(:validation_errors, nil)
       |> allow_upload(:xml_file, accept: ~w(.xml), max_entries: 1, max_file_size: 5_242_880)
+      |> allow_upload(:html_file, accept: ~w(.html .htm), max_entries: 1, max_file_size: 26_214_400)
 
-    layout = if(xml_mode, do: {AlexandriaWeb.Layouts, :app}, else: {AlexandriaWeb.Layouts, :editor})
+    layout = if(rich_mode, do: {AlexandriaWeb.Layouts, :editor}, else: {AlexandriaWeb.Layouts, :app})
     {:ok, socket, layout: layout}
   end
 
@@ -98,10 +112,60 @@ defmodule AlexandriaWeb.PublishLive do
     {:noreply,
      socket
      |> assign(:xml, Map.get(params, "xml", socket.assigns.xml))
+     |> assign(:html_title, Map.get(params, "title", socket.assigns.html_title))
+     |> assign(:html_tags, Map.get(params, "tags", socket.assigns.html_tags))
+     |> assign(:html_summary, Map.get(params, "summary", socket.assigns.html_summary))
      |> assign(:visibility, Map.get(params, "visibility", socket.assigns.visibility))
      |> assign(:slug, Map.get(params, "slug", socket.assigns.slug))
      |> assign(:provenance_json, Map.get(params, "provenance_json", socket.assigns.provenance_json))
      |> assign(:context_json, Map.get(params, "context_json", socket.assigns.context_json))}
+  end
+
+  @impl true
+  def handle_event("publish_html", params, socket) do
+    user = socket.assigns.current_user
+
+    uploaded =
+      consume_uploaded_entries(socket, :html_file, fn %{path: path}, _entry ->
+        {:ok, File.read!(path)}
+      end)
+
+    html =
+      case uploaded do
+        [content | _] when is_binary(content) -> content
+        _ -> ""
+      end
+
+    attrs = %{
+      "html" => html,
+      "title" => Map.get(params, "title", socket.assigns.html_title),
+      "summary" => Map.get(params, "summary", socket.assigns.html_summary),
+      "tags" => Map.get(params, "tags", socket.assigns.html_tags),
+      "visibility" => Map.get(params, "visibility", socket.assigns.visibility),
+      "slug" => Map.get(params, "slug", socket.assigns.slug),
+      "provenance" => Map.get(params, "provenance_json", socket.assigns.provenance_json),
+      "context" => Map.get(params, "context_json", socket.assigns.context_json)
+    }
+
+    case Publishing.publish_new_html(user, attrs) do
+      {:ok, %{document: doc}} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Published interactive HTML report.")
+         |> push_navigate(to: ~p"/documents/#{Documents.public_id(doc)}")}
+
+      {:error, errors} when is_list(errors) ->
+        {:noreply, assign(socket, :validation_errors, errors)}
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        {:noreply, assign(socket, :validation_errors, AlexandriaWeb.API.Presenters.changeset_errors(cs))}
+
+      {:error, reason} ->
+        {:noreply,
+         assign(socket, :validation_errors, [
+           %{code: "publish_failed", message: inspect(reason), path: "/", line: nil}
+         ])}
+    end
   end
 
   @impl true
@@ -196,11 +260,88 @@ defmodule AlexandriaWeb.PublishLive do
 
   @impl true
   def render(assigns) do
-    if assigns[:xml_mode] do
-      render_xml_import(assigns)
-    else
-      render_rich_editor(assigns)
+    cond do
+      assigns[:html_mode] -> render_html_upload(assigns)
+      assigns[:xml_mode] -> render_xml_import(assigns)
+      true -> render_rich_editor(assigns)
     end
+  end
+
+  defp render_html_upload(assigns) do
+    ~H"""
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Upload HTML Report</h1>
+        <p class="page-subtitle">
+          Publish a self-contained HTML report (for example <code>quarto render --embed-resources</code> or
+          an interactive Plotly/Observable notebook). It runs in an isolated sandbox origin with document-level comments.
+        </p>
+      </div>
+      <a href={~p"/documents/new"} class="btn btn-sm">← Rich editor</a>
+    </div>
+
+    <div :if={@validation_errors && @validation_errors != []} class="notice notice-err" role="alert">
+      <strong>Upload failed:</strong>
+      <ul class="error-list">
+        <%= for err <- @validation_errors do %>
+          <li>
+            <span class="mono"><%= err.code %></span> — <%= err.message %>
+          </li>
+        <% end %>
+      </ul>
+    </div>
+
+    <form phx-change="update_form" phx-submit="publish_html">
+      <div class="publish-grid">
+        <div class="panel">
+          <div class="field">
+            <label for="html_file_upload">Self-contained HTML file (.html, up to 25 MiB)</label>
+            <.live_file_input upload={@uploads.html_file} id="html_file_upload" />
+          </div>
+          <div class="field">
+            <label for="html_title_input">Title (optional — extracted from &lt;title&gt; if blank)</label>
+            <input id="html_title_input" name="title" type="text" value={@html_title} class="input" placeholder="Q4 Churn Analysis" />
+          </div>
+          <div class="field">
+            <label for="html_summary_input">Summary (optional)</label>
+            <textarea id="html_summary_input" name="summary" rows="3" class="textarea" placeholder="Key takeaways from the report..."><%= @html_summary %></textarea>
+          </div>
+          <div class="field">
+            <label for="html_tags_input">Tags (optional, comma-separated)</label>
+            <input id="html_tags_input" name="tags" type="text" value={@html_tags} class="input" placeholder="quarto, data-science, analysis" />
+          </div>
+          <div class="button-row" style="margin-top: 0.75rem;">
+            <button type="submit" class="btn btn-primary">Publish report</button>
+          </div>
+        </div>
+
+        <div class="sidebar">
+          <div class="side-card">
+            <h2 class="side-title">Publishing options</h2>
+            <div class="field">
+              <label for="html_visibility_select">Visibility</label>
+              <select id="html_visibility_select" name="visibility" class="select">
+                <option value="private" selected={@visibility == "private"}>Private (owner only)</option>
+                <option value="shared" selected={@visibility == "shared"}>Shared (readable by anyone)</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom: 0;">
+              <label for="html_slug_input">Optional slug</label>
+              <input id="html_slug_input" name="slug" type="text" value={@slug} class="input" placeholder="q4-churn-analysis" />
+            </div>
+          </div>
+
+          <div class="side-card">
+            <h2 class="side-title">Sandbox isolation</h2>
+            <p style="margin: 0; font-size: 0.82rem; color: var(--ink-muted); line-height: 1.5;">
+              Interactive HTML reports run inside <code>&lt;iframe sandbox="allow-scripts allow-downloads"&gt;</code>
+              on a separate origin with zero cookies and no access to Alexandria APIs or external network hosts.
+            </p>
+          </div>
+        </div>
+      </div>
+    </form>
+    """
   end
 
   defp render_rich_editor(assigns) do

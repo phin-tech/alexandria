@@ -5,6 +5,7 @@ defmodule AlexandriaWeb.API.DocumentController do
   alias Alexandria.Documents
   alias Alexandria.Publishing
   alias Alexandria.Renderer
+  alias Alexandria.Sandbox
   alias Alexandria.XML.{SvgSanitizer, Validator}
   alias AlexandriaWeb.API.Presenters
 
@@ -203,16 +204,27 @@ defmodule AlexandriaWeb.API.DocumentController do
   end
 
   def source(conn, %{"id" => id, "version" => ver}) do
-    with_readable_version(conn, id, ver, fn _doc, version ->
-      serve_artifact(conn, version.xml_key, "application/xml; charset=utf-8", [
-        {"x-content-type-options", "nosniff"}
-      ])
+    with_readable_version(conn, id, ver, fn doc, version ->
+      if doc.kind == "html" or is_nil(version.xml_key) do
+        serve_html_download(conn, doc, version)
+      else
+        serve_artifact(conn, version.xml_key, "application/xml; charset=utf-8", [
+          {"x-content-type-options", "nosniff"}
+        ])
+      end
     end)
   end
 
   def rendered(conn, %{"id" => id, "version" => ver} = params) do
     with_readable_version(conn, id, ver, fn doc, version ->
       cond do
+        doc.kind == "html" and params["download"] == "1" ->
+          serve_html_download(conn, doc, version)
+
+        doc.kind == "html" ->
+          # Never execute uploaded HTML on the main app origin; always redirect to the isolated sandbox.
+          redirect(conn, external: Sandbox.report_url(doc.id, version.version))
+
         params["standalone"] == "1" or params["download"] == "1" ->
           serve_standalone_html(conn, doc, version, params["download"] == "1")
 
@@ -227,6 +239,19 @@ defmodule AlexandriaWeb.API.DocumentController do
           ])
       end
     end)
+  end
+
+  defp serve_html_download(conn, doc, version) do
+    slug =
+      Documents.public_id(doc)
+      |> String.replace(~r/[^a-zA-Z0-9_-]/, "-")
+
+    serve_artifact(conn, version.rendered_key, "text/html; charset=utf-8", [
+      {"content-security-policy", "default-src 'none'; frame-ancestors 'none'"},
+      {"x-content-type-options", "nosniff"},
+      {"referrer-policy", "no-referrer"},
+      {"content-disposition", ~s(attachment; filename="#{slug}-v#{version.version}.html")}
+    ])
   end
 
   defp serve_standalone_html(conn, doc, version, as_download?) do
@@ -682,6 +707,13 @@ defmodule AlexandriaWeb.API.DocumentController do
         other -> other
       end
 
+    html =
+      case params["html"] do
+        %Plug.Upload{path: path} -> File.read!(path)
+        str when is_binary(str) -> str
+        other -> other
+      end
+
     assets =
       case params["assets"] do
         %Plug.Upload{} = u -> [u]
@@ -690,8 +722,23 @@ defmodule AlexandriaWeb.API.DocumentController do
         _ -> params["assets"]
       end
 
+    kind =
+      cond do
+        params["kind"] in ["xml", "html"] -> params["kind"]
+        is_binary(html) and html != "" -> "html"
+        true -> "xml"
+      end
+
     %{
+      "kind" => kind,
       "xml" => xml,
+      "html" => html,
+      "title" => params["title"],
+      "subtitle" => params["subtitle"],
+      "summary" => params["summary"],
+      "tags" => params["tags"],
+      "authors" => params["authors"],
+      "status" => params["status"],
       "visibility" => params["visibility"] || "private",
       "slug" => params["slug"],
       "provenance" => params["provenance"],

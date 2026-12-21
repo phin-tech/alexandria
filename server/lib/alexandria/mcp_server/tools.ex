@@ -238,6 +238,80 @@ defmodule Alexandria.MCPServer.Tools do
   end
 
   # ---------------------------------------------------------------------------
+  # 2b. alexandria_publish_html
+  # ---------------------------------------------------------------------------
+  defmodule PublishHtml do
+    @moduledoc "Publish a self-contained interactive HTML report (e.g. Quarto --embed-resources, Plotly, Observable, nbconvert) or a new version of an existing HTML report. Rendered in an isolated sandbox origin with document-level comments. Requires a valid bearer API token."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_publish_html"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :html, :string, required: true, description: "Self-contained HTML document (up to 25 MiB, UTF-8)"
+      field :document_id, :string, description: "Optional existing HTML document UUID or slug to publish a new version"
+      field :title, :string, description: "Optional report title (extracted from <title> if omitted)"
+      field :subtitle, :string, description: "Optional subtitle"
+      field :summary, :string, description: "Optional short summary"
+      field :tags, {:list, :string}, description: "Optional tags"
+      field :authors, {:list, :string}, description: "Optional author names"
+      field :visibility, {:enum, ["private", "shared"]}, description: "private or shared (default private)"
+      field :slug, :string, description: "Optional URL-safe slug for new reports"
+      field :provenance, :map, description: "Optional provenance metadata object"
+      field :context, {:list, :map}, description: "Optional explicitly selected untrusted context snippets"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      resp =
+        case {Tools.auth_method(frame), Tools.current_user(frame)} do
+          {:bearer, user} when not is_nil(user) ->
+            attrs = %{
+              "kind" => "html",
+              "html" => Tools.get_arg(params, :html),
+              "title" => Tools.get_arg(params, :title),
+              "subtitle" => Tools.get_arg(params, :subtitle),
+              "summary" => Tools.get_arg(params, :summary),
+              "tags" => Tools.get_arg(params, :tags),
+              "authors" => Tools.get_arg(params, :authors),
+              "visibility" => Tools.get_arg(params, :visibility, "private") || "private",
+              "slug" => Tools.get_arg(params, :slug),
+              "provenance" => Tools.get_arg(params, :provenance),
+              "context" => Tools.get_arg(params, :context)
+            }
+
+            case Tools.get_arg(params, :document_id) do
+              doc_id when is_binary(doc_id) and doc_id != "" ->
+                case Documents.authorize_write(user, doc_id) do
+                  {:ok, %{kind: "html"} = doc} ->
+                    Tools.handle_publish_result(Publishing.publish_version(user, doc, attrs))
+
+                  {:ok, _xml_doc} ->
+                    Tools.err(%{"error" => "kind_mismatch", "message" => "Existing document is semantic XML, not an HTML report"})
+
+                  {:error, :not_found} ->
+                    Tools.err(%{"error" => "not_found", "message" => "Document not found"})
+
+                  {:error, :forbidden} ->
+                    Tools.err(%{"error" => "forbidden", "message" => "Access denied"})
+                end
+
+              _ ->
+                Tools.handle_publish_result(Publishing.publish_new_html(user, attrs))
+            end
+
+          _ ->
+            Tools.err(%{
+              "error" => "unauthorized",
+              "message" => "Valid bearer API token required for alexandria_publish_html"
+            })
+        end
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
   # 3. alexandria_list_documents
   # ---------------------------------------------------------------------------
   defmodule ListDocuments do

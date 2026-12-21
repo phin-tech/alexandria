@@ -70,6 +70,7 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                MapSet.new([
                  "alexandria_validate",
                  "alexandria_publish",
+                 "alexandria_publish_html",
                  "alexandria_list_documents",
                  "alexandria_get_document",
                  "alexandria_list_versions",

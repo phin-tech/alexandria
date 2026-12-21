@@ -12,7 +12,9 @@ config :alexandria, Alexandria.Repo,
   pool_size: System.schedulers_online() * 2
 
 config :alexandria,
-  storage_dir: Path.join(System.tmp_dir!(), "alexandria_test_uploads_#{System.unique_integer([:positive])}")
+  storage_dir: Path.join(System.tmp_dir!(), "alexandria_test_uploads_#{System.unique_integer([:positive])}"),
+  sandbox_origin: "http://127.0.0.1:4003",
+  sandbox_frame_ancestors: ["http://127.0.0.1:4002", "http://localhost:4002"]
 
 config :alexandria, AlexandriaWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],

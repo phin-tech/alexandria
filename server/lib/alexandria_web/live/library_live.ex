@@ -50,6 +50,7 @@ defmodule AlexandriaWeb.LibraryLive do
       </div>
       <%= if @current_user do %>
         <div class="button-row">
+          <a href={~p"/documents/new?mode=html"} class="btn btn-sm">Upload HTML</a>
           <a href={~p"/documents/new?mode=xml"} class="btn btn-sm">Import XML</a>
           <a href={~p"/documents/new"} class="btn btn-primary">New document</a>
         </div>
@@ -103,6 +104,7 @@ defmodule AlexandriaWeb.LibraryLive do
             <div class="doc-row-main">
               <div class="doc-row-heading">
                 <h2 class="doc-row-title"><%= doc.title %></h2>
+                <span :if={doc.kind == "html"} class="kind-badge-html">HTML</span>
                 <span :if={doc.tags != []} class="doc-row-tags">
                   <%= for tag <- doc.tags do %>
                     <span class="tag"><%= tag %></span>

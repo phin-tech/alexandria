@@ -222,16 +222,18 @@ defmodule AlexandriaWeb.DocumentManageLive do
       <div class="button-row">
         <a href={~p"/documents/#{@pub_id}"} class="btn btn-primary btn-sm">← Back to document</a>
         <%= if @can_manage do %>
-          <% next_mode = if @doc.review_mode == "review", do: "direct", else: "review" %>
-          <button
-            type="button"
-            phx-click="toggle_review_mode"
-            phx-value-review-mode={next_mode}
-            class="btn btn-sm"
-            title="Direct mode auto-accepts author/editor definitions & revisions; Review mode requires explicit Accept/Revise/Reject."
-          >
-            Mode: <%= String.capitalize(@doc.review_mode || "direct") %> → <%= String.capitalize(next_mode) %>
-          </button>
+          <%= if @doc.kind != "html" do %>
+            <% next_mode = if @doc.review_mode == "review", do: "direct", else: "review" %>
+            <button
+              type="button"
+              phx-click="toggle_review_mode"
+              phx-value-review-mode={next_mode}
+              class="btn btn-sm"
+              title="Direct mode auto-accepts author/editor definitions & revisions; Review mode requires explicit Accept/Revise/Reject."
+            >
+              Mode: <%= String.capitalize(@doc.review_mode || "direct") %> → <%= String.capitalize(next_mode) %>
+            </button>
+          <% end %>
           <% next_vis = if @doc.visibility == "shared", do: "private", else: "shared" %>
           <button type="button" phx-click="toggle_visibility" phx-value-visibility={next_vis} class="btn btn-sm">
             Make <%= next_vis %>
@@ -283,7 +285,9 @@ defmodule AlexandriaWeb.DocumentManageLive do
           <dd><%= @open_count %></dd>
           <dt>Ready to incorporate</dt>
           <dd><%= @incorporatable_count %></dd>
-          <dt>XML SHA-256</dt>
+          <dt>Format</dt>
+          <dd class="mono"><%= if @doc.kind == "html", do: "interactive HTML (sandboxed)", else: "semantic XML" %></dd>
+          <dt><%= if @doc.kind == "html", do: "Report SHA-256", else: "XML SHA-256" %></dt>
           <dd class="mono" title={@version.content_sha256}><%= short_hash(@version.content_sha256) %></dd>
           <dt :if={@version.rendered_sha256}>HTML SHA-256</dt>
           <dd :if={@version.rendered_sha256} class="mono" title={@version.rendered_sha256}>
@@ -338,18 +342,27 @@ defmodule AlexandriaWeb.DocumentManageLive do
       <div class="side-card">
         <h2 class="side-title">Artifacts &amp; CLI</h2>
         <div class="artifact-links" style="margin-bottom: 1rem;">
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?standalone=1&download=1"}>
-            Download self-contained HTML (offline, images inlined)
-          </a>
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
-            Reader HTML export (with comments &amp; tooltips)
-          </a>
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
-            Archived HTML bytes (immutable, matches SHA-256)
-          </a>
-          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/source"} target="_blank" rel="noopener noreferrer">
-            Source XML (application/xml)
-          </a>
+          <%= if @doc.kind == "html" do %>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?download=1"}>
+              Download self-contained HTML report (v<%= @version.version %>)
+            </a>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
+              Open in isolated sandbox origin
+            </a>
+          <% else %>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?standalone=1&download=1"}>
+              Download self-contained HTML (offline, images inlined)
+            </a>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
+              Reader HTML export (with comments &amp; tooltips)
+            </a>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
+              Archived HTML bytes (immutable, matches SHA-256)
+            </a>
+            <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/source"} target="_blank" rel="noopener noreferrer">
+              Source XML (application/xml)
+            </a>
+          <% end %>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/manifest"} target="_blank" rel="noopener noreferrer">
             Manifest JSON
           </a>

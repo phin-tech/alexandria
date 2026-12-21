@@ -22,7 +22,8 @@ defmodule AlexandriaWeb.DocumentLive do
     router: AlexandriaWeb.Router,
     statics: AlexandriaWeb.static_paths()
 
-  alias Alexandria.{Annotations, Documents, Publishing}
+  alias Alexandria.{Annotations, Documents, Publishing, YDoc}
+  alias AlexandriaWeb.ReportComponents
 
   @impl true
   def mount(params, _session, socket) do
@@ -35,35 +36,44 @@ defmodule AlexandriaWeb.DocumentLive do
         versions = Documents.list_versions(doc)
         version = Documents.get_version(doc, ver_param)
 
-        if is_nil(version) do
-          {:ok,
-           socket
-           |> put_flash(:error, "Version not found.")
-           |> redirect(to: ~p"/documents/#{Documents.public_id(doc)}")}
-        else
-          role = Documents.role_for(user, doc)
-          ast = load_ast(version)
+        cond do
+          is_nil(version) ->
+            {:ok,
+             socket
+             |> put_flash(:error, "Version not found.")
+             |> redirect(to: ~p"/documents/#{Documents.public_id(doc)}")}
 
-          {:ok,
-           socket
-           |> assign(:page_title, "#{version.title} (v#{version.version})")
-           |> assign(:doc, doc)
-           |> assign(:pub_id, Documents.public_id(doc))
-           |> assign(:version, version)
-           |> assign(:versions, versions)
-           |> assign(:ast, ast)
-           |> assign(:role, role)
-           |> assign(:role_name, Documents.role_name(role))
-           |> assign(:can_comment, role in [:author, :editor, :commenter])
-           |> assign(:can_edit, role in [:author, :editor])
-           |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
-           |> assign(:active_node, nil)
-           |> assign(:composer_node, nil)
-           |> assign(:composer_kind, "comment")
-           |> assign(:composer_quote, nil)
-           |> assign(:revising_id, nil)
-           |> assign(:replying_id, nil)
-           |> assign_annotations(doc, ast)}
+          doc.kind == "html" ->
+            role = Documents.role_for(user, doc)
+            topic = YDoc.topic(doc)
+            if connected?(socket), do: Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)
+            {:ok, ReportComponents.assign_report(socket, doc, version, versions, role), layout: {AlexandriaWeb.Layouts, :editor}}
+
+          true ->
+            role = Documents.role_for(user, doc)
+            ast = load_ast(version)
+
+            {:ok,
+             socket
+             |> assign(:html_report?, false)
+             |> assign(:page_title, "#{version.title} (v#{version.version})")
+             |> assign(:doc, doc)
+             |> assign(:pub_id, Documents.public_id(doc))
+             |> assign(:version, version)
+             |> assign(:versions, versions)
+             |> assign(:ast, ast)
+             |> assign(:role, role)
+             |> assign(:role_name, Documents.role_name(role))
+             |> assign(:can_comment, role in [:author, :editor, :commenter])
+             |> assign(:can_edit, role in [:author, :editor])
+             |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
+             |> assign(:active_node, nil)
+             |> assign(:composer_node, nil)
+             |> assign(:composer_kind, "comment")
+             |> assign(:composer_quote, nil)
+             |> assign(:revising_id, nil)
+             |> assign(:replying_id, nil)
+             |> assign_annotations(doc, ast)}
         end
 
       {:error, :forbidden} ->
@@ -112,6 +122,11 @@ defmodule AlexandriaWeb.DocumentLive do
   # ---------------------------------------------------------------------------
   # Inline Bubble & Popover Events
   # ---------------------------------------------------------------------------
+
+  @impl true
+  def handle_event("report_" <> _ = event, params, socket) do
+    ReportComponents.handle_report_event(event, params, socket)
+  end
 
   @impl true
   def handle_event("toggle_node", %{"node-id" => node_id}, socket) do
@@ -360,6 +375,37 @@ defmodule AlexandriaWeb.DocumentLive do
       {:error, reason} ->
         {:noreply, put_flash(socket, :error, "Incorporation failed: #{inspect(reason)}")}
     end
+  end
+
+  @impl true
+  def handle_info({:annotations_updated, doc_id}, socket) do
+    if socket.assigns[:html_report?] and doc_id == socket.assigns.doc.id do
+      {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc))}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_info(_msg, socket), do: {:noreply, socket}
+
+  @impl true
+  def render(%{html_report?: true} = assigns) do
+    ~H"""
+    <ReportComponents.html_report_viewer
+      doc={@doc}
+      pub_id={@pub_id}
+      version={@version}
+      versions={@versions}
+      sandbox_url={@sandbox_url}
+      role_name={@role_name}
+      can_comment={@can_comment}
+      current_user={@current_user}
+      comments={@report_comments}
+      comments_open={@comments_open}
+      replying_id={@report_replying_id}
+    />
+    """
   end
 
   @impl true

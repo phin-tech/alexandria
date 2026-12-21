@@ -1464,6 +1464,11 @@ a:focus-visible {
   color: var(--plain-accent);
 }
 
+.term-tooltip-badge-global {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
 .term-tooltip-body {
   display: block;
 }

@@ -22,6 +22,7 @@ defmodule Alexandria.Documents.Document do
     field :tags, {:array, :string}, default: []
     field :folder, :string
     field :is_template, :boolean, default: false
+    field :use_global_glossary, :boolean, default: true
     field :webhook_url, :string
     field :forked_from_id, :binary_id
     field :parent_document_id, :binary_id
@@ -50,6 +51,7 @@ defmodule Alexandria.Documents.Document do
       :tags,
       :folder,
       :is_template,
+      :use_global_glossary,
       :webhook_url,
       :forked_from_id,
       :parent_document_id,
@@ -88,7 +90,7 @@ defmodule Alexandria.Documents.Document do
 
   def metadata_changeset(document, attrs) do
     document
-    |> cast(attrs, [:folder, :is_template, :webhook_url, :parent_document_id, :sort_order])
+    |> cast(attrs, [:folder, :is_template, :use_global_glossary, :webhook_url, :parent_document_id, :sort_order])
     |> update_change(:folder, fn
       nil -> nil
       f ->

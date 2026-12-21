@@ -688,11 +688,17 @@ defmodule AlexandriaWeb.API.DocumentController do
           }
         end)
 
+      global_glossary =
+        doc
+        |> Alexandria.Glossary.approved_for_document()
+        |> Alexandria.Glossary.to_renderer_entries()
+
       case Renderer.render(ast, manifest,
              asset_base_url: asset_base_url,
              interactive: false,
              reader_header: reader_header,
-             annotations: inline_annotations
+             annotations: inline_annotations,
+             global_glossary: global_glossary
            ) do
         {:ok, html} ->
           conn

@@ -47,9 +47,9 @@
   const assetBaseUrl = $derived(options.asset_base_url ?? '');
   const readerHeader = $derived(options.reader_header ?? null);
   const annotationsUrl = $derived(readerHeader?.annotations_url ?? null);
-  // Provide glossary index (AST `<definition>` blocks + accepted definition annotations)
+  // Provide glossary index (AST `<definition>` blocks + accepted definition annotations + global glossary)
   // to all nested `Inline` components via Svelte SSR context.
-  const glossary = $derived(buildGlossary(ast, options.annotations));
+  const glossary = $derived(buildGlossary(ast, options.annotations, options.global_glossary));
   setContext(GLOSSARY_CONTEXT_KEY, () => glossary);
   setContext('alexandria:annotations_url', () => annotationsUrl);
 

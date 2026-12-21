@@ -1,11 +1,12 @@
 import { mount as svelteMount, unmount as svelteUnmount } from 'svelte';
 import EditorApp from './EditorApp.svelte';
 import './editor.css';
-import type { AnnotationRecord, EditorConfig, EditorHandle } from './types';
+import type { AnnotationRecord, EditorConfig, EditorHandle, GlobalGlossaryEntry } from './types';
 
 interface MountedExports {
   getXml: () => string;
   setAnnotations: (list: AnnotationRecord[]) => void;
+  setGlobalGlossary?: (list: GlobalGlossaryEntry[]) => void;
 }
 
 export function mount(el: HTMLElement, config: EditorConfig): EditorHandle {
@@ -27,6 +28,11 @@ export function mount(el: HTMLElement, config: EditorConfig): EditorHandle {
     setAnnotations(list: AnnotationRecord[]) {
       if (typeof instance.setAnnotations === 'function') {
         instance.setAnnotations(list);
+      }
+    },
+    setGlobalGlossary(list: GlobalGlossaryEntry[]) {
+      if (typeof instance.setGlobalGlossary === 'function') {
+        instance.setGlobalGlossary(list);
       }
     },
   };

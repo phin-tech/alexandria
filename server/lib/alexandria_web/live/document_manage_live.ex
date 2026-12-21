@@ -343,7 +343,8 @@ defmodule AlexandriaWeb.DocumentManageLive do
       attrs = %{
         folder: params["folder"],
         webhook_url: params["webhook_url"],
-        is_template: params["is_template"] == "true"
+        is_template: params["is_template"] == "true",
+        use_global_glossary: params["use_global_glossary"] == "true"
       }
 
       case Documents.update_metadata(doc, attrs) do
@@ -615,6 +616,10 @@ defmodule AlexandriaWeb.DocumentManageLive do
           <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;margin-top:0.35rem;">
             <input type="checkbox" name="is_template" value="true" checked={@doc.is_template} />
             Mark as reusable template
+          </label>
+          <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;margin-top:0.25rem;">
+            <input type="checkbox" name="use_global_glossary" value="true" checked={@doc.use_global_glossary != false} />
+            Use global glossary tooltips (<a href={~p"/glossary"}>manage</a>)
           </label>
           <button type="submit" class="btn btn-primary btn-sm" style="margin-top:0.4rem;">Save settings</button>
         </form>

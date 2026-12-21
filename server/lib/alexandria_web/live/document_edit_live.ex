@@ -19,7 +19,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
     router: AlexandriaWeb.Router,
     statics: AlexandriaWeb.static_paths()
 
-  alias Alexandria.{Annotations, Documents, YDoc}
+  alias Alexandria.{Annotations, Documents, Glossary, YDoc}
   alias AlexandriaWeb.ReportComponents
 
   @impl true
@@ -34,6 +34,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
         if connected?(socket) do
           Phoenix.PubSub.subscribe(Alexandria.PubSub, topic)
+          Glossary.subscribe()
         end
 
         if doc.kind == "html" and not is_nil(version) do
@@ -43,6 +44,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
           ast = load_ast(doc, version)
           pub_id = Documents.public_id(doc)
           annotations = serialized_annotations(doc)
+          global_glossary = Glossary.approved_for_document(doc) |> Glossary.to_editor_entries()
 
           user_payload =
             if user do
@@ -60,6 +62,8 @@ defmodule AlexandriaWeb.DocumentEditLive do
             version: if(version, do: version.version, else: doc.latest_version),
             initialAst: ast,
             annotations: annotations,
+            globalGlossary: global_glossary,
+            useGlobalGlossary: doc.use_global_glossary != false,
             backUrl: ~p"/",
             manageUrl: ~p"/documents/#{pub_id}/manage"
           }
@@ -116,6 +120,18 @@ defmodule AlexandriaWeb.DocumentEditLive do
       end
     else
       {:noreply, socket}
+    end
+  end
+
+  @impl true
+  def handle_info(:glossary_updated, socket) do
+    doc = Documents.get_document(socket.assigns.doc.id) || socket.assigns.doc
+
+    if socket.assigns[:html_report?] do
+      {:noreply, assign(socket, :doc, doc)}
+    else
+      entries = Glossary.approved_for_document(doc) |> Glossary.to_editor_entries()
+      {:noreply, push_event(socket, "global_glossary_updated", %{globalGlossary: entries})}
     end
   end
 
@@ -258,6 +274,38 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
           {:error, :forbidden} ->
             {:reply, %{ok: false, error: "Not authorized to delete."}, socket}
+        end
+    end
+  end
+
+  @impl true
+  def handle_event("editor_promote_global", %{"id" => id}, socket) do
+    user = socket.assigns[:current_user]
+    doc = socket.assigns.doc
+
+    cond do
+      is_nil(user) ->
+        {:reply, %{ok: false, error: "Sign in to promote global definitions."}, socket}
+
+      true ->
+        case Annotations.get(doc, id) do
+          nil ->
+            {:reply, %{ok: false, error: "Definition not found."}, socket}
+
+          ann ->
+            case Glossary.promote_annotation(user, doc, ann) do
+              {:ok, term} ->
+                {:reply, %{ok: true, term: Glossary.serialize_term(term)}, socket}
+
+              {:error, :not_a_definition} ->
+                {:reply, %{ok: false, error: "Only definition annotations can be promoted."}, socket}
+
+              {:error, :invalid_definition} ->
+                {:reply, %{ok: false, error: "Definition needs a term and text."}, socket}
+
+              {:error, %Ecto.Changeset{} = cs} ->
+                {:reply, %{ok: false, error: format_changeset_error(cs)}, socket}
+            end
         end
     end
   end

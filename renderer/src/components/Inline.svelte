@@ -24,7 +24,7 @@
     <span class="term-tooltip-header">
       <strong class="term-tooltip-term">{entry.term}</strong>
       <span class="term-tooltip-badge term-tooltip-badge-{entry.source}">
-        {entry.source === 'accepted' ? 'accepted' : 'glossary'}
+        {entry.source === 'accepted' ? 'accepted' : entry.source === 'global' ? 'global' : 'glossary'}
       </span>
     </span>
     <span class="term-tooltip-body">{entry.meaning}</span>

@@ -4,6 +4,7 @@ import type {
   ChartType,
   DiagramFormat,
   DocumentAST,
+  GlobalGlossaryEntry,
   Inline,
   Manifest,
   ReaderAnnotation,
@@ -866,6 +867,27 @@ function normalizeReaderAnnotations(value: unknown, path: string): ReaderAnnotat
  * Normalizes either a RenderInput wrapper ({ ast, manifest, options })
  * or a raw DocumentAST into a validated RenderInput.
  */
+function normalizeGlobalGlossary(value: unknown, path: string): GlobalGlossaryEntry[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new ValidationError('expected global_glossary array or null', path);
+  }
+  const out: GlobalGlossaryEntry[] = [];
+  for (let i = 0; i < Math.min(value.length, 500); i++) {
+    const item = value[i];
+    if (!isPlainObject(item)) continue;
+    const term = typeof item.term === 'string' ? item.term.trim() : '';
+    const definition = typeof item.definition === 'string' ? item.definition.trim() : '';
+    if (term.length < 2 || !definition) continue;
+    out.push({
+      id: typeof item.id === 'string' ? item.id.slice(0, 120) : null,
+      term: term.slice(0, 200),
+      definition: definition.slice(0, 4000),
+    });
+  }
+  return out;
+}
+
 export function normalizeRenderInput(input: unknown): RenderInput {
   if (!isPlainObject(input)) {
     throw new ValidationError('expected object input', '$');
@@ -885,6 +907,7 @@ export function normalizeRenderInput(input: unknown): RenderInput {
       interactive: false,
       reader_header: null,
       annotations: [],
+      global_glossary: [],
     };
     if (input.options !== undefined && input.options !== null) {
       if (!isPlainObject(input.options)) {
@@ -907,6 +930,10 @@ export function normalizeRenderInput(input: unknown): RenderInput {
           input.options.annotations,
           '$.options.annotations',
         ),
+        global_glossary: normalizeGlobalGlossary(
+          input.options.global_glossary,
+          '$.options.global_glossary',
+        ),
       };
     }
     return { ast, manifest, options };
@@ -915,6 +942,6 @@ export function normalizeRenderInput(input: unknown): RenderInput {
   return {
     ast: validateAst(input),
     manifest: null,
-    options: { asset_base_url: '', interactive: false, reader_header: null, annotations: [] },
+    options: { asset_base_url: '', interactive: false, reader_header: null, annotations: [], global_glossary: [] },
   };
 }

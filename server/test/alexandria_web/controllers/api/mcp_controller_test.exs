@@ -90,7 +90,9 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_list_backlinks",
                  "alexandria_add_definition",
                  "alexandria_add_footnote",
-                 "alexandria_create_subpage"
+                 "alexandria_create_subpage",
+                 "alexandria_list_global_glossary",
+                 "alexandria_propose_global_definition"
                ])
 
       # 5. tools/call alexandria_validate succeeds on example XML

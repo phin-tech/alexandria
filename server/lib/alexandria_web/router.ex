@@ -64,6 +64,7 @@ defmodule AlexandriaWeb.Router do
     get "/documents/:id/versions/:version/assets/*name", DocumentController, :asset
     get "/documents/:id/assets/:name", DocumentController, :doc_asset
     get "/documents/:id/annotations", AnnotationController, :index
+    get "/glossary", GlossaryController, :index
   end
 
   # Authenticated API v1 reads (session cookie or bearer token)
@@ -103,6 +104,9 @@ defmodule AlexandriaWeb.Router do
     patch "/documents/:id/annotations/:annotation_id", AnnotationController, :update
     delete "/documents/:id/annotations/:annotation_id", AnnotationController, :delete
     post "/documents/:id/incorporate", AnnotationController, :incorporate
+    post "/glossary", GlossaryController, :create
+    patch "/glossary/:id", GlossaryController, :update
+    delete "/glossary/:id", GlossaryController, :delete
   end
 
   # Public OIDC config endpoint
@@ -157,6 +161,7 @@ defmodule AlexandriaWeb.Router do
     delete "/session", SessionController, :delete
 
     live_session :authenticated, on_mount: [{AlexandriaWeb.AuthHooks, :require_authenticated_user}] do
+      live "/glossary", GlossaryLive, :index
       live "/settings/tokens", TokensLive, :index
       live "/settings/ai", AiSettingsLive, :index
       live "/settings/mcp", McpGuideLive, :index

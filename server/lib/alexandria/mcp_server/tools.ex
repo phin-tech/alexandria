@@ -1246,4 +1246,82 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 25. alexandria_list_global_glossary
+  # ---------------------------------------------------------------------------
+  defmodule ListGlobalGlossary do
+    @moduledoc "List approved global glossary definitions shared across documents."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_list_global_glossary"
+
+    alias Alexandria.Glossary
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :query, :string, description: "Optional search filter"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      q = Tools.get_arg(params, :query)
+      terms = Glossary.list_terms(%{"status" => "approved", "q" => q}) |> Enum.map(&Glossary.serialize_term/1)
+      {:reply, Tools.ok(%{"terms" => terms}), frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 26. alexandria_propose_global_definition
+  # ---------------------------------------------------------------------------
+  defmodule ProposeGlobalDefinition do
+    @moduledoc "Propose a shared global glossary term (lands as `proposed` at /glossary for one-click approval). Requires bearer auth."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_propose_global_definition"
+
+    alias Alexandria.Glossary
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :term, :string, required: true, description: "Exact term or acronym"
+      field :definition, :string, required: true, description: "Clear, reusable plain-English definition"
+      field :document_id, :string, description: "Optional source document UUID or slug"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      resp =
+        case frame.assigns[:auth_method] do
+          :bearer ->
+            user = frame.assigns[:current_user]
+
+            source_doc_id =
+              case Tools.get_arg(params, :document_id) do
+                nil -> nil
+                id ->
+                  case Documents.authorize_read(user, id) do
+                    {:ok, d} -> d.id
+                    _ -> nil
+                  end
+              end
+
+            case Glossary.upsert_term(user, %{
+                   "term" => Tools.get_arg(params, :term),
+                   "definition" => Tools.get_arg(params, :definition),
+                   "status" => "proposed",
+                   "source_document_id" => source_doc_id
+                 }) do
+              {:ok, term} ->
+                Tools.ok(%{"term" => Glossary.serialize_term(term), "approval_required" => term.status == "proposed"})
+
+              {:error, %Ecto.Changeset{} = cs} ->
+                Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
+            end
+
+          _ ->
+            Tools.err(%{"error" => "unauthorized", "message" => "Bearer token required"})
+        end
+
+      {:reply, resp, frame}
+    end
+  end
 end

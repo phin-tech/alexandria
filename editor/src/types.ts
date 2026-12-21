@@ -274,6 +274,12 @@ export interface EditorUser {
   color?: string;
 }
 
+export interface GlobalGlossaryEntry {
+  id: string;
+  term: string;
+  definition: string;
+}
+
 export interface EditorConfig {
   docId: string;
   pubId: string;
@@ -285,6 +291,8 @@ export interface EditorConfig {
   version?: number;
   initialAst: DocumentAST;
   annotations: AnnotationRecord[];
+  globalGlossary?: GlobalGlossaryEntry[];
+  useGlobalGlossary?: boolean;
   onPublish?: (xml: string) => Promise<{ version: number; url: string }>;
   onCreateAnnotation?: (payload: {
     node_id: string;
@@ -309,6 +317,7 @@ export interface EditorConfig {
     body: string,
   ) => Promise<AnnotationRecord | unknown>;
   onDeleteAnnotation?: (id: string) => Promise<unknown>;
+  onPromoteGlobal?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onUploadImage?: (file: File) => Promise<{ name: string; url: string }>;
   backUrl?: string;
   manageUrl?: string;
@@ -318,6 +327,7 @@ export interface EditorHandle {
   destroy: () => void;
   getXml: () => string;
   setAnnotations: (list: AnnotationRecord[]) => void;
+  setGlobalGlossary?: (list: GlobalGlossaryEntry[]) => void;
 }
 
 export type CollaboratorPresence = {

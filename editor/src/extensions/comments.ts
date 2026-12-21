@@ -7,12 +7,13 @@ import {
   ySyncPluginKey,
 } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
-import type { AnnotationRecord, CapturedAnchor } from '../types';
+import type { AnnotationRecord, CapturedAnchor, GlobalGlossaryEntry } from '../types';
 
 export const commentPluginKey = new PluginKey<CommentPluginState>('alexandriaComments');
 
 interface CommentPluginState {
   annotations: AnnotationRecord[];
+  globalGlossary: GlobalGlossaryEntry[];
   activeId: string | null;
   decorations: DecorationSet;
 }
@@ -339,28 +340,35 @@ interface AutoGlossaryEntry {
 function collectGlossaryTerms(
   state: EditorState,
   annotations: AnnotationRecord[],
+  globalGlossary: GlobalGlossaryEntry[],
 ): AutoGlossaryEntry[] {
   const byLower = new Map<string, AutoGlossaryEntry>();
 
-  // 1. Live <definition> blocks inside the editor document
+  // 1. Global glossary terms (lowest precedence; doc-local terms override)
+  for (const g of globalGlossary) {
+    const term = (g.term ?? '').trim();
+    if (term.length >= 2) {
+      byLower.set(term.toLowerCase(), { term, ref: `global-${g.id}` });
+    }
+  }
+
+  // 2. Live <definition> blocks inside the editor document
   state.doc.descendants((node) => {
     if (node.type.name === 'definition') {
       const term = typeof node.attrs?.term === 'string' ? node.attrs.term.trim() : '';
       if (term.length >= 2) {
         const key = term.toLowerCase();
-        if (!byLower.has(key)) {
-          byLower.set(key, {
-            term,
-            ref: typeof node.attrs?.id === 'string' && node.attrs.id ? node.attrs.id : key,
-          });
-        }
+        byLower.set(key, {
+          term,
+          ref: typeof node.attrs?.id === 'string' && node.attrs.id ? node.attrs.id : key,
+        });
       }
       return false;
     }
     return true;
   });
 
-  // 2. Settled (accepted/revised) definition annotations
+  // 3. Settled (accepted/revised) definition annotations
   for (const ann of annotations) {
     if (ann.parent_id) continue;
     if (ann.kind !== 'definition') continue;
@@ -382,6 +390,7 @@ function isWordChar(ch: string | undefined): boolean {
 function buildDecorations(
   state: EditorState,
   annotations: AnnotationRecord[],
+  globalGlossary: GlobalGlossaryEntry[],
   activeId: string | null,
 ): DecorationSet {
   const decos: Decoration[] = [];
@@ -464,7 +473,7 @@ function buildDecorations(
   }
 
   // Auto-link matching occurrences of defined terms across the prose (non-mutating Decorations)
-  const terms = collectGlossaryTerms(state, annotations);
+  const terms = collectGlossaryTerms(state, annotations, globalGlossary);
   if (terms.length > 0) {
     const pattern = new RegExp(
       terms.map((t) => escapeRegex(t.term)).join('|'),
@@ -533,6 +542,7 @@ function buildDecorations(
 
 export interface CommentsExtensionOptions {
   initialAnnotations?: AnnotationRecord[];
+  initialGlobalGlossary?: GlobalGlossaryEntry[];
   onSelectAnnotation?: (id: string) => void;
 }
 
@@ -542,6 +552,7 @@ export const CommentsExtension = Extension.create<CommentsExtensionOptions>({
   addOptions() {
     return {
       initialAnnotations: [],
+      initialGlobalGlossary: [],
       onSelectAnnotation: undefined,
     };
   },
@@ -555,24 +566,32 @@ export const CommentsExtension = Extension.create<CommentsExtensionOptions>({
         state: {
           init(_config, state) {
             const initial = extensionOptions.initialAnnotations ?? [];
+            const initialGlobal = extensionOptions.initialGlobalGlossary ?? [];
             return {
               annotations: initial,
+              globalGlossary: initialGlobal,
               activeId: null,
-              decorations: buildDecorations(state, initial, null),
+              decorations: buildDecorations(state, initial, initialGlobal, null),
             };
           },
           apply(tr, value, _oldState, newState) {
             const meta = tr.getMeta(commentPluginKey) as
-              | { annotations?: AnnotationRecord[]; activeId?: string | null }
+              | {
+                  annotations?: AnnotationRecord[];
+                  globalGlossary?: GlobalGlossaryEntry[];
+                  activeId?: string | null;
+                }
               | undefined;
             const annotations = meta?.annotations ?? value.annotations;
+            const globalGlossary = meta?.globalGlossary ?? value.globalGlossary;
             const activeId = meta && 'activeId' in meta ? (meta.activeId ?? null) : value.activeId;
 
             if (meta || tr.docChanged || tr.getMeta(ySyncPluginKey)) {
               return {
                 annotations,
+                globalGlossary,
                 activeId,
-                decorations: buildDecorations(newState, annotations, activeId),
+                decorations: buildDecorations(newState, annotations, globalGlossary, activeId),
               };
             }
             return value;

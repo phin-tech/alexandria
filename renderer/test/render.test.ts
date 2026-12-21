@@ -532,4 +532,49 @@ describe('renderDocument Mermaid SSR', () => {
     expect(safeSvg).toContain('.figure-diagram-svg svg text {');
     expect(safeSvg).toContain('font-family: var(--font-sans);');
   });
+
+  it('merges global glossary terms with local definitions taking precedence', () => {
+    const ast: DocumentAST = {
+      version: '1.0',
+      id: 'global-glossary-test',
+      lang: 'en',
+      title: 'Global Glossary Test',
+      sections: [
+        {
+          type: 'section',
+          id: 's1',
+          heading: 'Overview',
+          children: [
+            {
+              type: 'definition',
+              id: 'def-local',
+              term: 'MCP',
+              meaning: [{ type: 'text', text: 'Document-local MCP override.' }],
+            },
+            {
+              type: 'paragraph',
+              id: 'p1',
+              children: [{ type: 'text', text: 'Using MCP with ztunnel across services.' }],
+            },
+          ],
+        },
+      ],
+      references: [],
+    };
+
+    const { html } = renderDocument({
+      ast,
+      options: {
+        global_glossary: [
+          { id: 'g-1', term: 'ztunnel', definition: 'Zero-trust tunnel node proxy.' },
+          { id: 'g-2', term: 'MCP', definition: 'Global MCP definition that should be overridden.' },
+        ],
+      },
+    });
+
+    expect(html).toContain('Zero-trust tunnel node proxy.');
+    expect(html).toContain('term-tooltip-badge-global');
+    expect(html).toContain('Document-local MCP override.');
+    expect(html).not.toContain('Global MCP definition that should be overridden.');
+  });
 });

@@ -272,11 +272,18 @@ export interface ReaderAnnotation {
   created_at?: string | null;
 }
 
+export interface GlobalGlossaryEntry {
+  id?: string | null;
+  term: string;
+  definition: string;
+}
+
 export interface RenderOptions {
   asset_base_url?: string;
   interactive?: boolean;
   reader_header?: ReaderHeaderOptions | null;
   annotations?: ReaderAnnotation[] | null;
+  global_glossary?: GlobalGlossaryEntry[] | null;
 }
 
 export interface RenderInput {

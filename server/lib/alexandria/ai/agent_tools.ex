@@ -12,7 +12,7 @@ defmodule Alexandria.AI.AgentTools do
   """
 
   alias Alexandria.Accounts.User
-  alias Alexandria.{Annotations, Documents, YDoc}
+  alias Alexandria.{Annotations, Documents, Glossary, YDoc}
   alias Alexandria.Documents.{Annotation, Document}
 
   @max_excerpt_chars 4_000
@@ -65,8 +65,18 @@ defmodule Alexandria.AI.AgentTools do
       ReqLLM.tool(
         name: "list_glossary",
         description:
-          "Read existing glossary definitions on the current document so new terms stay consistent and avoid duplicates.",
+          "Read existing glossary definitions (both document-local and approved global terms) so new terms stay consistent and avoid duplicates.",
         parameter_schema: [],
+        callback: fn _ -> {:ok, "handled"} end
+      ),
+      ReqLLM.tool(
+        name: "propose_global_definition",
+        description:
+          "Propose a term for Alexandria's shared global glossary (lands as `proposed` at /glossary for one-click human approval before highlighting across all documents).",
+        parameter_schema: [
+          term: [type: :string, required: true, doc: "Exact term or acronym"],
+          definition: [type: :string, required: true, doc: "Concise, reusable plain-English definition"]
+        ],
         callback: fn _ -> {:ok, "handled"} end
       ),
       ReqLLM.tool(
@@ -239,7 +249,32 @@ defmodule Alexandria.AI.AgentTools do
           |> Enum.reject(&(&1.status == "rejected"))
           |> Enum.map(fn a -> %{term: a.term, status: a.status, definition: a.resolution_body || a.body} end)
 
-        {:read, encode_untrusted(%{glossary: defs})}
+        globals =
+          Glossary.approved_for_document(doc)
+          |> Enum.map(fn t -> %{term: t.term, status: "global", definition: t.definition} end)
+
+        {:read, encode_untrusted(%{glossary: defs, global_glossary: globals})}
+
+      "propose_global_definition" ->
+        term = clean(args["term"] || ann.anchor_quote)
+        meaning = clean(args["definition"])
+
+        if term != "" and meaning != "" do
+          case Glossary.upsert_term(user, %{
+                 "term" => term,
+                 "definition" => meaning,
+                 "status" => "proposed",
+                 "source_document_id" => doc.id
+               }) do
+            {:ok, t} ->
+              {:write, "Proposed global glossary term \"#{t.term}\" (approve at /glossary)."}
+
+            {:error, r} ->
+              {:write, "Failed to propose global definition: #{inspect(r)}"}
+          end
+        else
+          {:write, "Skipped propose_global_definition: term and definition are required."}
+        end
 
       "list_annotations" ->
         anns =

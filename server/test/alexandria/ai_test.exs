@@ -55,7 +55,7 @@ defmodule Alexandria.AITest do
     doc = %Alexandria.Documents.Document{id: "22222222-2222-2222-2222-222222222222", owner_id: owner.id, visibility: "shared"}
     names = Alexandria.AI.AgentTools.definitions(owner, doc) |> Enum.map(& &1.name)
 
-    for expected <- ~w(add_definition propose_revision add_footnote add_comment list_glossary list_annotations list_backlinks search_docs get_document apply_edit) do
+    for expected <- ~w(add_definition propose_revision add_footnote add_comment list_glossary propose_global_definition list_annotations list_backlinks search_docs get_document apply_edit) do
       assert expected in names
     end
   end

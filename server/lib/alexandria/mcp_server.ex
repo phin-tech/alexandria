@@ -38,6 +38,8 @@ defmodule Alexandria.MCPServer do
   component Tools.AddDefinition, name: "alexandria_add_definition"
   component Tools.AddFootnote, name: "alexandria_add_footnote"
   component Tools.CreateSubpage, name: "alexandria_create_subpage"
+  component Tools.ListGlobalGlossary, name: "alexandria_list_global_glossary"
+  component Tools.ProposeGlobalDefinition, name: "alexandria_propose_global_definition"
 
   component Resources.DocumentPreview, name: "alexandria_document_preview"
 

@@ -1,11 +1,11 @@
-import type { Block, DocumentAST, Inline, ReaderAnnotation } from './types';
+import type { Block, DocumentAST, GlobalGlossaryEntry, Inline, ReaderAnnotation } from './types';
 
 export interface GlossaryEntry {
   key: string;
   term: string;
   meaning: string;
   href: string | null;
-  source: 'glossary' | 'accepted';
+  source: 'glossary' | 'accepted' | 'global';
 }
 
 export interface GlossaryIndex {
@@ -61,6 +61,7 @@ function escapeRegex(value: string): string {
 export function buildGlossary(
   ast: DocumentAST,
   annotations: ReaderAnnotation[] | null | undefined,
+  globalGlossary?: GlobalGlossaryEntry[] | null,
 ): GlossaryIndex {
   const byId = new Map<string, GlossaryEntry>();
   const byTerm = new Map<string, GlossaryEntry>();
@@ -94,6 +95,27 @@ export function buildGlossary(
           meaning,
           href: null,
           source: 'accepted',
+        };
+        byTerm.set(lower, entry);
+      }
+    }
+  }
+
+  // Global glossary terms are merged last so document-local definitions and
+  // accepted annotations always take precedence.
+  if (globalGlossary) {
+    for (const g of globalGlossary) {
+      const term = g.term?.trim();
+      const meaning = g.definition?.replace(/\s+/g, ' ').trim();
+      if (!term || term.length < 2 || !meaning) continue;
+      const lower = term.toLowerCase();
+      if (!byTerm.has(lower)) {
+        const entry: GlossaryEntry = {
+          key: `global-${g.id ?? lower}`,
+          term,
+          meaning,
+          href: null,
+          source: 'global',
         };
         byTerm.set(lower, entry);
       }

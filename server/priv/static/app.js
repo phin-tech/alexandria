@@ -388,6 +388,11 @@
               }),
             onDeleteAnnotation: (id) =>
               pushAsync("editor_delete_annotation", { id }),
+            onPromoteGlobal: (id) =>
+              pushAsync("editor_promote_global", { id }).then(
+                () => ({ ok: true }),
+                (err) => ({ ok: false, error: err?.message || String(err) }),
+              ),
             onUploadImage: cfg.createMode
               ? undefined
               : async (file) => {
@@ -419,6 +424,11 @@
         this.handleEvent("annotations_updated", ({ annotations }) => {
           if (this._editor && Array.isArray(annotations)) {
             this._editor.setAnnotations(annotations);
+          }
+        });
+        this.handleEvent("global_glossary_updated", ({ globalGlossary }) => {
+          if (this._editor && typeof this._editor.setGlobalGlossary === "function" && Array.isArray(globalGlossary)) {
+            this._editor.setGlobalGlossary(globalGlossary);
           }
         });
       },

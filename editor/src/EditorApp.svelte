@@ -41,6 +41,7 @@
     CollaboratorPresence,
     DocumentMetaState,
     EditorConfig,
+    GlobalGlossaryEntry,
     Reference,
   } from './types';
 
@@ -120,6 +121,7 @@
   let toast: { message: string; url?: string; error?: boolean } | null = $state(null);
   let collaborators: CollaboratorPresence[] = $state([]);
   let annotations: AnnotationRecord[] = $state([]);
+  let globalGlossary: GlobalGlossaryEntry[] = $state([]);
   let activeAnnotationId: string | null = $state(null);
   let showLinkInput = $state(false);
   let linkUrl = $state('');
@@ -245,9 +247,9 @@
     return map;
   });
 
-  // Glossary lookup for <term> hover tooltips (from accepted/revised definition annotations + AST definition blocks)
-  type GlossaryEntry = { term: string; body: string; source: 'definition' | 'accepted' };
-  let hoveredTerm: { term: string; body: string; source: 'definition' | 'accepted'; x: number; y: number } | null =
+  // Glossary lookup for <term> hover tooltips (from accepted/revised definition annotations + AST definition blocks + global glossary)
+  type GlossaryEntry = { term: string; body: string; source: 'definition' | 'accepted' | 'global' };
+  let hoveredTerm: { term: string; body: string; source: 'definition' | 'accepted' | 'global'; x: number; y: number } | null =
     $state(null);
 
   function flattenInlineText(inlines: unknown): string {
@@ -285,6 +287,14 @@
   const glossaryLookup = $derived.by(() => {
     const byRef = new Map<string, GlossaryEntry>();
     const byTerm = new Map<string, GlossaryEntry>();
+    // Lowest precedence: global glossary terms
+    for (const g of globalGlossary) {
+      const term = g.term?.trim();
+      if (!term) continue;
+      const entry: GlossaryEntry = { term, body: g.definition, source: 'global' };
+      byRef.set(`global-${g.id}`, entry);
+      byTerm.set(term.toLowerCase(), entry);
+    }
     collectAstDefinitions(config.initialAst.sections, byRef, byTerm);
     for (const ann of annotations) {
       if (ann.kind !== 'definition' || !ann.term) continue;
@@ -299,6 +309,18 @@
     }
     return { byRef, byTerm };
   });
+
+  const globalTermSet = $derived(new Set(globalGlossary.map((g) => g.term.trim().toLowerCase())));
+
+  async function promoteToGlobal(annotationId: string) {
+    if (!config.onPromoteGlobal) return;
+    const res = await config.onPromoteGlobal(annotationId);
+    if (res?.ok) {
+      showToast('Added to global glossary');
+    } else {
+      showToast(res?.error || 'Could not promote definition', { error: true });
+    }
+  }
 
   function resolveGlossaryForEl(termEl: HTMLElement): GlossaryEntry | null {
     const ref = termEl.getAttribute('data-term-ref');
@@ -393,11 +415,17 @@
     scheduleLayoutCards();
   }
 
+  export function setGlobalGlossary(list: GlobalGlossaryEntry[]) {
+    globalGlossary = Array.isArray(list) ? list : [];
+    pushAnnotationsToPlugin();
+  }
+
   function pushAnnotationsToPlugin() {
     if (!editor || editor.isDestroyed) return;
     editor.view.dispatch(
       editor.state.tr.setMeta(commentPluginKey, {
         annotations,
+        globalGlossary,
         activeId: activeAnnotationId,
       }),
     );
@@ -775,6 +803,7 @@
     docSubtitle = config.initialAst.subtitle ?? '';
     currentVersion = config.version ?? 1;
     annotations = Array.isArray(config.annotations) ? [...config.annotations] : [];
+    globalGlossary = Array.isArray(config.globalGlossary) ? [...config.globalGlossary] : [];
 
     ydoc = new Y.Doc();
     metaMap = ydoc.getMap<unknown>('meta');
@@ -910,6 +939,7 @@
       SlashCommand,
       CommentsExtension.configure({
         initialAnnotations: annotations,
+        initialGlobalGlossary: globalGlossary,
         onSelectAnnotation: (id) => {
           activeAnnotationId = id;
           pushAnnotationsToPlugin();
@@ -1390,14 +1420,24 @@
         {:else if railTab === 'glossary'}
           <div class="ax-glossary-list">
             {#each glossaryThreads as defItem (defItem.id)}
+              {@const isGlobal = defItem.term ? globalTermSet.has(defItem.term.trim().toLowerCase()) : false}
               <div class="ax-glossary-card">
                 <div class="ax-comment-card-head">
                   <span class="ax-comment-term" style="margin: 0;">{defItem.term || 'Term'}</span>
-                  <span class="ax-comment-status is-accepted">defined</span>
+                  <span class="ax-comment-status is-accepted">{isGlobal ? 'global' : 'defined'}</span>
                 </div>
                 <p class="ax-comment-body">{defItem.body}</p>
-                {#if canEdit && config.onDeleteAnnotation}
-                  <div class="ax-comment-actions">
+                <div class="ax-comment-actions">
+                  {#if config.onPromoteGlobal && !isGlobal && config.user.id !== 'anon'}
+                    <button
+                      type="button"
+                      class="ax-mini-btn"
+                      onclick={() => promoteToGlobal(defItem.id)}
+                    >
+                      Make global
+                    </button>
+                  {/if}
+                  {#if canEdit && config.onDeleteAnnotation}
                     <button
                       type="button"
                       class="ax-mini-btn is-danger"
@@ -1405,10 +1445,33 @@
                     >
                       Remove
                     </button>
-                  </div>
-                {/if}
+                  {/if}
+                </div>
               </div>
             {/each}
+            {#if globalGlossary.length > 0}
+              <div style="margin-top:0.5rem;padding-top:0.65rem;border-top:1px solid var(--ax-border,#e2e8f0);">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.45rem;">
+                  <span style="font-size:0.72rem;font-weight:600;text-transform:uppercase;letter-spacing:0.05em;color:var(--ax-muted,#64748b);">
+                    Global glossary ({globalGlossary.length})
+                  </span>
+                  <a href="/glossary" style="font-size:0.74rem;color:var(--ax-accent,#1d4ed8);text-decoration:none;">Manage →</a>
+                </div>
+                {#each globalGlossary as g (g.id)}
+                  <div class="ax-glossary-card" style="opacity:0.92;">
+                    <div class="ax-comment-card-head">
+                      <span class="ax-comment-term" style="margin: 0;">{g.term}</span>
+                      <span class="ax-comment-status">global</span>
+                    </div>
+                    <p class="ax-comment-body">{g.definition}</p>
+                  </div>
+                {/each}
+              </div>
+            {:else}
+              <div style="margin-top:0.5rem;text-align:right;">
+                <a href="/glossary" style="font-size:0.74rem;color:var(--ax-accent,#1d4ed8);text-decoration:none;">Global glossary →</a>
+              </div>
+            {/if}
           </div>
         {:else}
 
@@ -1926,7 +1989,7 @@
     >
       <div class="ax-term-tooltip-head">
         <strong>{hoveredTerm.term}</strong>
-        <span>{hoveredTerm.source === 'accepted' ? 'Accepted definition' : 'Definition'}</span>
+        <span>{hoveredTerm.source === 'accepted' ? 'Accepted definition' : hoveredTerm.source === 'global' ? 'Global glossary' : 'Definition'}</span>
       </div>
       <p>{hoveredTerm.body}</p>
     </div>

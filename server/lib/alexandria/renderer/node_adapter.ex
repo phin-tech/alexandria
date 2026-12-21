@@ -62,6 +62,7 @@ defmodule Alexandria.Renderer.NodeAdapter do
       }
       |> maybe_put_reader_header(Keyword.get(opts, :reader_header))
       |> maybe_put_annotations(Keyword.get(opts, :annotations))
+      |> maybe_put_global_glossary(Keyword.get(opts, :global_glossary))
 
     wrapper = %{
       "ast" => ast,
@@ -86,6 +87,12 @@ defmodule Alexandria.Renderer.NodeAdapter do
   end
 
   defp maybe_put_annotations(options, _), do: options
+
+  defp maybe_put_global_glossary(options, list) when is_list(list) and list != [] do
+    Map.put(options, "global_glossary", list)
+  end
+
+  defp maybe_put_global_glossary(options, _), do: options
 
   defp run_renderer(node_exe, cli_file, extra_args, payload, timeout_ms) do
     suffix = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)

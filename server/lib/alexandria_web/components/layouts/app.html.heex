@@ -10,6 +10,7 @@
         <%= if assigns[:current_user] do %>
           <% unread = Alexandria.Notifications.unread_count(@current_user) %>
           <a href={~p"/documents/new"} class="nav-link">New doc</a>
+          <a href={~p"/glossary"} class="nav-link">Glossary</a>
           <a href={~p"/notifications"} class="nav-link" title="Notifications">
             Inbox<%= if unread > 0, do: " (#{unread})", else: "" %>
           </a>

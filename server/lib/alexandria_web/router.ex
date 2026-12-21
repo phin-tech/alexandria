@@ -113,6 +113,7 @@ defmodule AlexandriaWeb.Router do
 
     live_session :authenticated, on_mount: [{AlexandriaWeb.AuthHooks, :require_authenticated_user}] do
       live "/settings/tokens", TokensLive, :index
+      live "/settings/mcp", McpGuideLive, :index
       live "/documents/new", PublishLive, :new
     end
 

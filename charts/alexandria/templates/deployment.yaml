@@ -1,0 +1,154 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "alexandria.fullname" . }}
+  labels:
+    {{- include "alexandria.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if .Values.persistence.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "alexandria.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "alexandria.selectorLabels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: alexandria
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 4000
+              protocol: TCP
+            - name: sandbox
+              containerPort: 4001
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "4000"
+            - name: SANDBOX_PORT
+              value: "4001"
+            - name: PHX_HOST
+              value: {{ .Values.config.phxHost | quote }}
+            {{- if .Values.config.extraOrigins }}
+            - name: PHX_EXTRA_ORIGINS
+              value: {{ .Values.config.extraOrigins | quote }}
+            {{- end }}
+            - name: ALEXANDRIA_SANDBOX_URL
+              value: {{ .Values.config.sandboxUrl | quote }}
+            {{- if .Values.config.sandboxFrameAncestors }}
+            - name: SANDBOX_FRAME_ANCESTORS
+              value: {{ .Values.config.sandboxFrameAncestors | quote }}
+            {{- end }}
+            - name: ALLOW_SIGNUPS
+              value: {{ .Values.config.allowSignups | quote }}
+            {{- if .Values.config.bootstrapAdminEmail }}
+            - name: BOOTSTRAP_ADMIN_EMAIL
+              value: {{ .Values.config.bootstrapAdminEmail | quote }}
+            {{- end }}
+            - name: POOL_SIZE
+              value: {{ .Values.config.poolSize | quote }}
+            - name: DATABASE_SSL
+              value: {{ .Values.config.databaseSsl | quote }}
+            - name: ALEXANDRIA_STORAGE_DIR
+              value: {{ .Values.config.storageDir | quote }}
+            {{- if .Values.config.oidc.issuer }}
+            - name: OIDC_ISSUER
+              value: {{ .Values.config.oidc.issuer | quote }}
+            - name: OIDC_REDIRECT_URI
+              value: {{ .Values.config.oidc.redirectUri | quote }}
+            - name: OIDC_SCOPES
+              value: {{ .Values.config.oidc.scopes | quote }}
+            - name: OIDC_PROVIDER_NAME
+              value: {{ .Values.config.oidc.providerName | quote }}
+            {{- end }}
+            {{- range $k, $v := .Values.config.extraEnv }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+            - name: SECRET_KEY_BASE
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" . }}
+                  key: SECRET_KEY_BASE
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" . }}
+                  key: DATABASE_URL
+            {{- if or .Values.secrets.bootstrapAdminPassword .Values.secrets.existingSecret }}
+            - name: BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" . }}
+                  key: BOOTSTRAP_ADMIN_PASSWORD
+                  optional: true
+            {{- end }}
+            {{- if .Values.config.oidc.issuer }}
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" . }}
+                  key: OIDC_CLIENT_ID
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" . }}
+                  key: OIDC_CLIENT_SECRET
+            {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 30
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            - name: uploads
+              mountPath: {{ .Values.config.storageDir }}
+          {{- end }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: uploads
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-uploads" (include "alexandria.fullname" .)) }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

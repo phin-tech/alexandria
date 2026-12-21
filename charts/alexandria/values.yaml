@@ -1,0 +1,85 @@
+# Generic Helm chart values for Alexandria.
+# See charts/alexandria/README.md for full deployment instructions.
+
+image:
+  repository: ghcr.io/phin-tech/alexandria
+  tag: "" # Defaults to Chart.appVersion when empty
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+replicaCount: 1
+
+config:
+  phxHost: alexandria.example.com
+  extraOrigins: "" # Optional comma-separated extra allowed origins (e.g. https://alexandria.internal)
+  sandboxUrl: https://alexandria-sandbox.example.com
+  sandboxFrameAncestors: "" # Defaults to https://<phxHost>
+  allowSignups: false
+  bootstrapAdminEmail: ""
+  poolSize: 10
+  databaseSsl: "false" # Set "require" for managed/CNPG Postgres TLS
+  storageDir: /data/uploads
+  # Optional OIDC / SSO settings
+  oidc:
+    issuer: ""
+    redirectUri: ""
+    scopes: "openid profile email"
+    providerName: "SSO"
+  extraEnv: {}
+
+# Supply SECRET_KEY_BASE, DATABASE_URL, and optional BOOTSTRAP_ADMIN_PASSWORD / OIDC_CLIENT_*.
+# Prefer existingSecret in production so secrets never live in values.yaml.
+secrets:
+  existingSecret: ""
+  secretKeyBase: ""
+  databaseUrl: ""
+  bootstrapAdminPassword: ""
+  oidcClientId: ""
+  oidcClientSecret: ""
+
+service:
+  type: ClusterIP
+  port: 4000
+  sandboxPort: 4001
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: alexandria.example.com
+  sandboxHost: alexandria-sandbox.example.com
+  tls: []
+  #  - secretName: alexandria-tls
+  #    hosts:
+  #      - alexandria.example.com
+  #      - alexandria-sandbox.example.com
+
+persistence:
+  enabled: true
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+  existingClaim: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 256Mi
+  limits:
+    memory: 1Gi
+
+podSecurityContext:
+  fsGroup: 999
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 999
+  allowPrivilegeEscalation: false
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

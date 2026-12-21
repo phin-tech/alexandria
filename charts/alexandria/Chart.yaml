@@ -1,0 +1,15 @@
+apiVersion: v2
+name: alexandria
+description: Narrative-first AI-native knowledge publishing platform with sandboxed interactive HTML reports and MCP server
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/phin-tech/alexandria
+sources:
+  - https://github.com/phin-tech/alexandria
+keywords:
+  - alexandria
+  - documentation
+  - mcp
+  - quarto
+  - collaborative-editor

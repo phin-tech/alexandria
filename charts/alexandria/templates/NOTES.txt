@@ -1,0 +1,11 @@
+Alexandria has been deployed!
+
+App URL:     https://{{ .Values.config.phxHost }}
+MCP URL:     https://{{ .Values.config.phxHost }}/mcp
+Sandbox URL: {{ .Values.config.sandboxUrl }}
+
+Next steps:
+1. Sign in with your bootstrap admin account (if configured) and visit /admin/users to add users.
+2. Open Account → API Tokens to create a bearer token for CLI / MCP access.
+3. Open Account → MCP Guide (/settings/mcp) for copy-ready Claude Code, Cursor, and Codex snippets.
+4. Keep the sandbox host ({{ .Values.config.sandboxUrl }}) on a separate origin/hostname from the main app so interactive HTML reports cannot access session cookies or /api/v1/*.

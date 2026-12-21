@@ -9,13 +9,26 @@
         <a href={~p"/"} class="nav-link">Library</a>
         <%= if assigns[:current_user] do %>
           <a href={~p"/documents/new"} class="nav-link">New doc</a>
-          <a href={~p"/settings/tokens"} class="nav-link">API Tokens</a>
-          <a :if={@current_user.is_admin} href={~p"/admin/users"} class="nav-link">Admin</a>
-          <span class="nav-divider" aria-hidden="true"></span>
-          <span class="nav-user"><%= @current_user.name || @current_user.email %></span>
-          <.link href={~p"/session"} method="delete" class="nav-link nav-muted">
-            Sign out
-          </.link>
+          <details class="account-menu">
+            <summary class="account-menu-trigger">
+              <span class="account-avatar" aria-hidden="true"><%= String.first(@current_user.name || @current_user.email || "U") |> String.upcase() %></span>
+              <span class="account-name"><%= @current_user.name || @current_user.email %></span>
+              <span class="account-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="account-menu-panel" role="menu">
+              <div class="account-menu-header">
+                <div class="account-menu-user"><%= @current_user.name || "Account" %></div>
+                <div class="account-menu-email"><%= @current_user.email %></div>
+              </div>
+              <a href={~p"/settings/tokens"} class="account-menu-item" role="menuitem">API Tokens</a>
+              <a href={~p"/settings/mcp"} class="account-menu-item" role="menuitem">MCP Guide</a>
+              <a :if={@current_user.is_admin} href={~p"/admin/users"} class="account-menu-item" role="menuitem">Admin · Users</a>
+              <div class="account-menu-sep" aria-hidden="true"></div>
+              <.link href={~p"/session"} method="delete" class="account-menu-item is-danger" role="menuitem">
+                Sign out
+              </.link>
+            </div>
+          </details>
         <% else %>
           <a href={~p"/login"} class="nav-link">Sign in</a>
           <a :if={Alexandria.Accounts.signups_enabled?()} href={~p"/register"} class="btn btn-primary btn-sm">Create account</a>

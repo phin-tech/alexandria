@@ -7,7 +7,7 @@ defmodule AlexandriaWeb.DocumentManageLive do
 
   use AlexandriaWeb, :live_view
 
-  alias Alexandria.{Annotations, Documents, Publishing}
+  alias Alexandria.{Accounts, Annotations, Documents, Publishing}
 
   @impl true
   def mount(params, _session, socket) do
@@ -380,7 +380,10 @@ defmodule AlexandriaWeb.DocumentManageLive do
 
   defp load_collaborators(doc, role) do
     if role == :author do
-      Documents.list_collaborators(doc)
+      %{
+        owner: Accounts.get_user(doc.owner_id),
+        collaborators: Documents.list_collaborators(doc)
+      }
     else
       %{owner: nil, collaborators: []}
     end

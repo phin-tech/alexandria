@@ -1408,6 +1408,57 @@
   color: var(--ink-secondary);
 }
 
+.ax-rail-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.ax-rail-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 0.2rem 0.5rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.ax-rail-tab:hover {
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.ax-rail-tab.is-active {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.ax-glossary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.65rem;
+}
+
+.ax-glossary-card {
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.editor-term.is-glossary-active {
+  background: var(--accent-soft);
+  border-radius: 3px;
+}
+
 .ax-kind-select {
   font-family: inherit;
   font-size: 0.72rem;

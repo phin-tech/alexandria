@@ -344,6 +344,22 @@ function buildDecorations(
     if (!range) continue;
 
     const isActive = ann.id === activeId;
+    const isSettledDefinition =
+      ann.kind === 'definition' && (ann.status === 'accepted' || ann.status === 'revised');
+
+    if (isSettledDefinition) {
+      // Settled definitions live inline as glossary terms (with hover tooltips),
+      // not as amber comment highlights.
+      decos.push(
+        Decoration.inline(range.from, range.to, {
+          class: isActive ? 'editor-term is-glossary-active' : 'editor-term',
+          'data-term-ref': ann.id,
+          'data-glossary-id': ann.id,
+        }),
+      );
+      continue;
+    }
+
     const classes = [
       'alexandria-comment-highlight',
       `is-status-${ann.status || 'open'}`,

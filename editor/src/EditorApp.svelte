@@ -118,8 +118,16 @@
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let layoutRaf: number | null = null;
 
-  // Derived thread grouping
-  const rootThreads = $derived(annotations.filter((a) => !a.parent_id));
+  // Derived thread grouping: settled definitions live in the Glossary, not the Comments rail
+  let railTab: 'comments' | 'glossary' = $state('comments');
+
+  function isSettledDefinition(a: AnnotationRecord): boolean {
+    return a.kind === 'definition' && (a.status === 'accepted' || a.status === 'revised');
+  }
+
+  const allRootThreads = $derived(annotations.filter((a) => !a.parent_id));
+  const glossaryThreads = $derived(allRootThreads.filter(isSettledDefinition));
+  const rootThreads = $derived(allRootThreads.filter((a) => !isSettledDefinition(a)));
   const repliesByParent = $derived.by(() => {
     const map = new Map<string, AnnotationRecord[]>();
     for (const ann of annotations) {
@@ -452,6 +460,7 @@
         desiredTop = 28;
       }
     }
+    railTab = 'comments';
     composerAnchor = captureAnchorFromSelection(editor, ydoc);
     composerTop = desiredTop;
     composerKind = 'comment';
@@ -488,10 +497,10 @@
       if (created && typeof created === 'object' && 'id' in created) {
         const rec = created as AnnotationRecord;
         annotations = [...annotations.filter((a) => a.id !== rec.id), rec];
-        activeAnnotationId = rec.id;
+        activeAnnotationId = isSettledDefinition(rec) ? null : rec.id;
         pushAnnotationsToPlugin();
         if (rec.kind === 'definition') {
-          toastMsg = rec.status === 'accepted' ? 'Definition added' : 'Definition proposed';
+          toastMsg = rec.status === 'accepted' ? 'Definition added to glossary' : 'Definition proposed';
         } else if (rec.kind === 'revision') {
           toastMsg = rec.status === 'accepted' ? 'Revision added' : 'Revision proposed';
         }
@@ -1064,16 +1073,62 @@
       <div class="ax-editor-mount" bind:this={mountEl}></div>
     </article>
 
-    {#if canComment || rootThreads.length > 0}
+    {#if canComment || allRootThreads.length > 0}
       <aside
         class="ax-margin-rail"
         bind:this={railEl}
-        style={`min-height: ${railMinHeight}px;`}
-        aria-label="Comments"
+        style={railTab === 'comments' ? `min-height: ${railMinHeight}px;` : ''}
+        aria-label={railTab === 'glossary' ? 'Glossary' : 'Comments'}
       >
         <div class="ax-rail-header">
-          <span>Comments ({rootThreads.length})</span>
+          <div class="ax-rail-tabs" role="tablist" aria-label="Sidebar view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={railTab === 'comments'}
+              class={['ax-rail-tab', railTab === 'comments' && 'is-active']}
+              onclick={() => (railTab = 'comments')}
+            >
+              Comments ({rootThreads.length})
+            </button>
+            {#if glossaryThreads.length > 0}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={railTab === 'glossary'}
+                class={['ax-rail-tab', railTab === 'glossary' && 'is-active']}
+                onclick={() => (railTab = 'glossary')}
+              >
+                Glossary ({glossaryThreads.length})
+              </button>
+            {/if}
+          </div>
         </div>
+
+        {#if railTab === 'glossary'}
+          <div class="ax-glossary-list">
+            {#each glossaryThreads as defItem (defItem.id)}
+              <div class="ax-glossary-card">
+                <div class="ax-comment-card-head">
+                  <span class="ax-comment-term" style="margin: 0;">{defItem.term || 'Term'}</span>
+                  <span class="ax-comment-status is-accepted">defined</span>
+                </div>
+                <p class="ax-comment-body">{defItem.body}</p>
+                {#if canEdit && config.onDeleteAnnotation}
+                  <div class="ax-comment-actions">
+                    <button
+                      type="button"
+                      class="ax-mini-btn is-danger"
+                      onclick={() => deleteThread(defItem.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {:else}
 
         {#if composerAnchor}
           <div
@@ -1277,6 +1332,7 @@
             {/if}
           </div>
         {/each}
+        {/if}
       </aside>
     {/if}
   </main>

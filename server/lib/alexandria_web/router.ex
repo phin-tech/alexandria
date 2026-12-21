@@ -116,6 +116,10 @@ defmodule AlexandriaWeb.Router do
       live "/documents/new", PublishLive, :new
     end
 
+    live_session :admin, on_mount: [{AlexandriaWeb.AuthHooks, :require_admin}] do
+      live "/admin/users", AdminUsersLive, :index
+    end
+
     live_session :public, on_mount: [{AlexandriaWeb.AuthHooks, :mount_current_user}] do
       live "/", LibraryLive, :index
       live "/login", AuthLive, :login

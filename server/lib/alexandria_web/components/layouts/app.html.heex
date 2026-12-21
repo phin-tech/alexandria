@@ -10,6 +10,7 @@
         <%= if assigns[:current_user] do %>
           <a href={~p"/documents/new"} class="nav-link">New doc</a>
           <a href={~p"/settings/tokens"} class="nav-link">API Tokens</a>
+          <a :if={@current_user.is_admin} href={~p"/admin/users"} class="nav-link">Admin</a>
           <span class="nav-divider" aria-hidden="true"></span>
           <span class="nav-user"><%= @current_user.name || @current_user.email %></span>
           <.link href={~p"/session"} method="delete" class="nav-link nav-muted">
@@ -17,7 +18,7 @@
           </.link>
         <% else %>
           <a href={~p"/login"} class="nav-link">Sign in</a>
-          <a href={~p"/register"} class="btn btn-primary btn-sm">Create account</a>
+          <a :if={Alexandria.Accounts.signups_enabled?()} href={~p"/register"} class="btn btn-primary btn-sm">Create account</a>
         <% end %>
         <button type="button" class="theme-toggle" data-theme-toggle title="Theme: System" aria-label="Switch theme">◐</button>
       </nav>

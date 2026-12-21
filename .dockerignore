@@ -1,0 +1,12 @@
+.git
+.github
+**/node_modules
+**/dist
+server/_build
+server/deps
+server/priv/uploads
+server/priv/static/editor
+cli
+docs
+*.log
+.DS_Store

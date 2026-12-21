@@ -1,19 +1,31 @@
 defmodule AlexandriaWeb.AuthLive do
   use AlexandriaWeb, :live_view
 
+  alias Alexandria.Accounts
   alias Alexandria.Accounts.OIDC
 
   @impl true
   def mount(_params, _session, socket) do
-    if socket.assigns[:current_user] do
-      {:ok, redirect(socket, to: ~p"/")}
-    else
-      title = if socket.assigns.live_action == :register, do: "Create account", else: "Sign in"
+    signups_enabled = Accounts.signups_enabled?()
 
-      {:ok,
-       socket
-       |> assign(:page_title, title)
-       |> assign(:oidc, OIDC.public_config())}
+    cond do
+      socket.assigns[:current_user] ->
+        {:ok, redirect(socket, to: ~p"/")}
+
+      socket.assigns.live_action == :register and not signups_enabled ->
+        {:ok,
+         socket
+         |> put_flash(:error, "Public sign-ups are disabled. Ask an administrator for an account.")
+         |> redirect(to: ~p"/login")}
+
+      true ->
+        title = if socket.assigns.live_action == :register, do: "Create account", else: "Sign in"
+
+        {:ok,
+         socket
+         |> assign(:page_title, title)
+         |> assign(:signups_enabled, signups_enabled)
+         |> assign(:oidc, OIDC.public_config())}
     end
   end
 
@@ -75,7 +87,7 @@ defmodule AlexandriaWeb.AuthLive do
               Sign in with <%= @oidc.provider_name %>
             </a>
           <% end %>
-          <p style="margin: 1.15rem 0 0; font-size: 0.87rem; color: var(--ink-secondary); text-align: center;">
+          <p :if={@signups_enabled} style="margin: 1.15rem 0 0; font-size: 0.87rem; color: var(--ink-secondary); text-align: center;">
             Need an account? <a href={~p"/register"}>Create one</a>
           </p>
         <% end %>

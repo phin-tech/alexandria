@@ -27,6 +27,27 @@ defmodule AlexandriaWeb.AuthHooks do
     end
   end
 
+  def on_mount(:require_admin, _params, session, socket) do
+    socket = assign_current_user(socket, session)
+
+    cond do
+      is_nil(socket.assigns.current_user) ->
+        {:halt,
+         socket
+         |> put_flash(:error, "Please sign in to continue.")
+         |> redirect(to: "/login")}
+
+      socket.assigns.current_user.is_admin != true ->
+        {:halt,
+         socket
+         |> put_flash(:error, "Admin access required.")
+         |> redirect(to: "/")}
+
+      true ->
+        {:cont, socket}
+    end
+  end
+
   defp assign_current_user(socket, session) do
     user =
       case session["session_token"] do

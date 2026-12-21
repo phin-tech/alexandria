@@ -5,7 +5,7 @@ defmodule AlexandriaWeb.API.AuthController do
   alias AlexandriaWeb.API.Presenters
 
   def register(conn, params) do
-    with {:ok, user} <- Accounts.register_user(params),
+    with {:ok, user} <- Accounts.public_register_user(params),
          {:ok, api_token, plaintext} <- Accounts.create_api_token(user, params["name"] || "default") do
       conn
       |> put_status(:created)
@@ -15,6 +15,11 @@ defmodule AlexandriaWeb.API.AuthController do
         token_meta: Presenters.api_token(api_token)
       })
     else
+      {:error, :signups_disabled} ->
+        conn
+        |> put_status(:forbidden)
+        |> json(%{error: "signups_disabled", message: "Public sign-ups are disabled"})
+
       {:error, %Ecto.Changeset{} = changeset} ->
         conn
         |> put_status(:unprocessable_entity)

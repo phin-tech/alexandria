@@ -16,11 +16,91 @@ defmodule Alexandria.Accounts do
   # Users
   # ---------------------------------------------------------------------------
 
+  def signups_enabled? do
+    Application.get_env(:alexandria, :allow_signups, true) == true
+  end
+
   def register_user(attrs) do
     %User{}
     |> User.registration_changeset(attrs)
     |> Repo.insert()
   end
+
+  @doc """
+  Registers a user through a public self-signup endpoint.
+  Returns `{:error, :signups_disabled}` when `ALLOW_SIGNUPS=false`.
+  """
+  def public_register_user(attrs) do
+    if signups_enabled?() do
+      register_user(attrs)
+    else
+      {:error, :signups_disabled}
+    end
+  end
+
+  def list_users do
+    from(u in User,
+      left_join: d in assoc(u, :documents),
+      group_by: u.id,
+      order_by: [asc: u.inserted_at],
+      select: %{user: u, doc_count: count(d.id)}
+    )
+    |> Repo.all()
+  end
+
+  def create_user_by_admin(attrs) do
+    %User{}
+    |> User.admin_create_changeset(attrs)
+    |> Repo.insert()
+  end
+
+  def set_admin(%User{} = user, is_admin) when is_boolean(is_admin) do
+    user
+    |> Ecto.Changeset.change(is_admin: is_admin)
+    |> Repo.update()
+  end
+
+  def reset_user_password(%User{} = user, password) do
+    user
+    |> User.password_changeset(%{password: password})
+    |> Repo.update()
+  end
+
+  def delete_user(%User{} = user) do
+    Repo.delete(user)
+  end
+
+  @doc """
+  Idempotently ensures a bootstrap admin exists when `BOOTSTRAP_ADMIN_EMAIL`
+  (and optionally `BOOTSTRAP_ADMIN_PASSWORD`) are set. Never downgrades existing admins
+  and never overwrites an existing user's password.
+  """
+  def ensure_bootstrap_admin(email, password \\ nil)
+
+  def ensure_bootstrap_admin(email, password) when is_binary(email) and email != "" do
+    normalized = email |> String.trim() |> String.downcase()
+
+    case get_user_by_email(normalized) do
+      %User{is_admin: true} = user ->
+        {:ok, user}
+
+      %User{} = user ->
+        set_admin(user, true)
+
+      nil when is_binary(password) and byte_size(password) >= 8 ->
+        create_user_by_admin(%{
+          email: normalized,
+          name: "Admin",
+          password: password,
+          is_admin: true
+        })
+
+      nil ->
+        {:error, :missing_password}
+    end
+  end
+
+  def ensure_bootstrap_admin(_, _), do: :noop
 
   def get_user(nil), do: nil
 
@@ -94,15 +174,19 @@ defmodule Alexandria.Accounts do
             end
 
           nil ->
-            %User{}
-            |> User.oidc_changeset(%{
-              email: normalized_email,
-              name: name,
-              oidc_provider: provider,
-              oidc_subject: subject,
-              email_verified: email_verified == true
-            })
-            |> Repo.insert()
+            if signups_enabled?() do
+              %User{}
+              |> User.oidc_changeset(%{
+                email: normalized_email,
+                name: name,
+                oidc_provider: provider,
+                oidc_subject: subject,
+                email_verified: email_verified == true
+              })
+              |> Repo.insert()
+            else
+              {:error, :signups_disabled}
+            end
         end
     end
   end

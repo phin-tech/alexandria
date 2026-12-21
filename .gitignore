@@ -15,4 +15,5 @@ cli/alexandria
 .env.*
 !.env.example
 .DS_Store
+.cloudflare/
 *.log

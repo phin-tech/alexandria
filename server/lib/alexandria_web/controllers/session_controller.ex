@@ -28,7 +28,7 @@ defmodule AlexandriaWeb.SessionController do
   end
 
   def register(conn, %{"user" => params}) do
-    case Accounts.register_user(params) do
+    case Accounts.public_register_user(params) do
       {:ok, user} ->
         token = Accounts.create_session_token(user)
 
@@ -37,6 +37,11 @@ defmodule AlexandriaWeb.SessionController do
         |> put_session(:session_token, token)
         |> put_flash(:info, "Account created. Welcome to Alexandria.")
         |> redirect(to: ~p"/")
+
+      {:error, :signups_disabled} ->
+        conn
+        |> put_flash(:error, "Public sign-ups are disabled. Ask an administrator for an account.")
+        |> redirect(to: ~p"/login")
 
       {:error, changeset} ->
         msg = format_changeset_errors(changeset)

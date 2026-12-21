@@ -28,6 +28,21 @@ if sandbox_port = System.get_env("SANDBOX_PORT") do
     port: String.to_integer(sandbox_port)
 end
 
+if raw_ancestors = System.get_env("SANDBOX_FRAME_ANCESTORS") do
+  ancestors =
+    raw_ancestors
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+
+  config :alexandria, :sandbox_frame_ancestors, ancestors
+end
+
+if raw_signups = System.get_env("ALLOW_SIGNUPS") do
+  enabled = String.downcase(String.trim(raw_signups)) not in ["false", "0", "no", "off"]
+  config :alexandria, :allow_signups, enabled
+end
+
 # Optional OAuth 2.0 / OIDC SSO (Okta, Entra ID, Google Workspace, Keycloak)
 if oidc_issuer = System.get_env("OIDC_ISSUER") do
   config :alexandria, :oidc,
@@ -51,12 +66,38 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "localhost"
   port = String.to_integer(System.get_env("PORT") || "4000")
 
-  config :alexandria, Alexandria.Repo,
+  extra_origins =
+    case System.get_env("PHX_EXTRA_ORIGINS") do
+      nil -> []
+      "" -> []
+      s -> s |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+    end
+
+  allowed_origins = Enum.uniq(["https://#{host}" | extra_origins])
+
+  if is_nil(Application.get_env(:alexandria, :sandbox_frame_ancestors)) do
+    config :alexandria, :sandbox_frame_ancestors, allowed_origins
+  end
+
+  repo_ssl =
+    case System.get_env("DATABASE_SSL") do
+      "true" -> [verify: :verify_none]
+      "require" -> [verify: :verify_none]
+      _ -> false
+    end
+
+  repo_opts = [
     url: database_url,
     pool_size: String.to_integer(System.get_env("POOL_SIZE") || "10")
+  ]
+
+  repo_opts = if repo_ssl, do: Keyword.put(repo_opts, :ssl, repo_ssl), else: repo_opts
+
+  config :alexandria, Alexandria.Repo, repo_opts
 
   config :alexandria, AlexandriaWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
+    check_origin: allowed_origins,
     http: [ip: {0, 0, 0, 0}, port: port],
     secret_key_base: secret_key_base,
     server: true

@@ -338,8 +338,11 @@ defmodule AlexandriaWeb.DocumentManageLive do
       <div class="side-card">
         <h2 class="side-title">Artifacts &amp; CLI</h2>
         <div class="artifact-links" style="margin-bottom: 1rem;">
+          <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?standalone=1&download=1"}>
+            Download self-contained HTML (offline, images inlined)
+          </a>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered?reader=1"} target="_blank" rel="noopener noreferrer">
-            Portable HTML export (with comments &amp; tooltips)
+            Reader HTML export (with comments &amp; tooltips)
           </a>
           <a href={~p"/api/v1/documents/#{@pub_id}/versions/#{@version.version}/rendered"} target="_blank" rel="noopener noreferrer">
             Archived HTML bytes (immutable, matches SHA-256)

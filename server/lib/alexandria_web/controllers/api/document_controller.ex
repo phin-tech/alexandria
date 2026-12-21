@@ -212,16 +212,114 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   def rendered(conn, %{"id" => id, "version" => ver} = params) do
     with_readable_version(conn, id, ver, fn doc, version ->
-      if params["reader"] == "1" do
-        render_with_reader_header(conn, doc, version)
-      else
-        serve_artifact(conn, version.rendered_key, "text/html; charset=utf-8", [
-          {"content-security-policy", @rendered_csp},
-          {"x-content-type-options", "nosniff"},
-          {"referrer-policy", "no-referrer"}
-        ])
+      cond do
+        params["standalone"] == "1" or params["download"] == "1" ->
+          serve_standalone_html(conn, doc, version, params["download"] == "1")
+
+        params["reader"] == "1" ->
+          render_with_reader_header(conn, doc, version)
+
+        true ->
+          serve_artifact(conn, version.rendered_key, "text/html; charset=utf-8", [
+            {"content-security-policy", @rendered_csp},
+            {"x-content-type-options", "nosniff"},
+            {"referrer-policy", "no-referrer"}
+          ])
       end
     end)
+  end
+
+  defp serve_standalone_html(conn, doc, version, as_download?) do
+    case Documents.read_artifact(version.rendered_key) do
+      {:ok, html_bytes} ->
+        inlined = inline_local_images(html_bytes, doc, version)
+
+        slug =
+          Documents.public_id(doc)
+          |> String.replace(~r/[^a-zA-Z0-9_-]/, "-")
+
+        conn =
+          conn
+          |> put_resp_header(
+            "content-security-policy",
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'"
+          )
+          |> put_resp_header("x-content-type-options", "nosniff")
+          |> put_resp_header("referrer-policy", "no-referrer")
+          |> put_resp_header("content-type", "text/html; charset=utf-8")
+
+        conn =
+          if as_download? do
+            put_resp_header(
+              conn,
+              "content-disposition",
+              ~s(attachment; filename="#{slug}-v#{version.version}.html")
+            )
+          else
+            conn
+          end
+
+        send_resp(conn, :ok, inlined)
+
+      {:error, :not_found} ->
+        not_found(conn, "Rendered snapshot not found")
+
+      {:error, reason} ->
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{error: "storage_error", message: inspect(reason)})
+    end
+  end
+
+  # Replaces references to Alexandria-hosted image assets with base64 data URIs
+  # so exported HTML works completely offline. Never fetches external URLs.
+  defp inline_local_images(html, doc, version) do
+    pattern =
+      ~r<(src=["'])/api/v1/documents/[^/"']+(?:/versions/\d+)?/assets/([a-zA-Z0-9][a-zA-Z0-9._-]{0,120})(["'])>
+
+    Regex.replace(pattern, html, fn full, prefix, name, suffix ->
+      if String.contains?(name, "..") do
+        full
+      else
+        case read_local_image(doc, version, name) do
+          {:ok, mime, bytes} ->
+            prefix <> "data:" <> mime <> ";base64," <> Base.encode64(bytes) <> suffix
+
+          :error ->
+            full
+        end
+      end
+    end)
+  end
+
+  defp read_local_image(doc, version, name) do
+    mime =
+      case Path.extname(name) |> String.downcase() do
+        ".png" -> "image/png"
+        ".jpg" -> "image/jpeg"
+        ".jpeg" -> "image/jpeg"
+        ".webp" -> "image/webp"
+        ".gif" -> "image/gif"
+        _ -> nil
+      end
+
+    if is_nil(mime) do
+      :error
+    else
+      case Documents.get_asset(version, name) do
+        %{storage_key: key} ->
+          case Documents.read_artifact(key) do
+            {:ok, bytes} -> {:ok, mime, bytes}
+            _ -> :error
+          end
+
+        nil ->
+          case Documents.read_artifact("documents/#{doc.id}/assets/#{name}") do
+            {:ok, bytes} -> {:ok, mime, bytes}
+            _ -> :error
+          end
+      end
+    end
   end
 
   defp render_with_reader_header(conn, doc, version) do

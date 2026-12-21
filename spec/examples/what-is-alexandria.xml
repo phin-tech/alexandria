@@ -147,7 +147,7 @@
         <title>Platform Capability Surface</title>
         <caption>Counts across Alexandria's current contract and server implementation.</caption>
         <series name="Count">
-          <point label="MCP Tools" value="21"/>
+          <point label="MCP Tools" value="23"/>
           <point label="AI Providers" value="13"/>
           <point label="Block Types" value="12"/>
           <point label="Chart Types" value="5"/>
@@ -265,7 +265,7 @@
       <item><strong>Admin instance defaults</strong> — admins configure a workspace provider, model, encrypted API key, and BYOK policy directly at <inline-code>/settings/ai</inline-code> (persisted in Postgres, no redeploy required).</item>
       <item><strong>13 built-in providers</strong> — Anthropic (Claude), OpenAI, Google (Gemini), OpenRouter, Fireworks AI, Groq, xAI (Grok), Mistral, DeepSeek, Ollama, LM Studio, vLLM, and any custom OpenAI-compatible <inline-code>base_url</inline-code>.</item>
       <item><strong>Encrypted per-user BYOK</strong> — users can supply their own API key (encrypted at rest via <inline-code>Plug.Crypto</inline-code>, write-only in the browser) when allowed by the admin.</item>
-      <item><strong>In-editor tool calling (<inline-code>add_definition</inline-code>)</strong> — ask <inline-code>@agent define this</inline-code> on any highlighted term to create a real <em>open</em> glossary proposal awaiting author/editor approval (Accept / Revise / Reject), which activates hover tooltips across the doc. Every agent reply card also supports text selection and one-click <strong>Copy</strong>.</item>
+      <item><strong>In-editor agent tools (10 RBAC-scoped tools)</strong> — ask <inline-code>@agent</inline-code> to call <inline-code>add_definition</inline-code>, <inline-code>propose_revision</inline-code> (clean inline redline), <inline-code>add_footnote</inline-code>, <inline-code>add_comment</inline-code>, <inline-code>apply_edit</inline-code> (author/editor only), or read context with <inline-code>list_glossary</inline-code>, <inline-code>list_annotations</inline-code>, <inline-code>list_backlinks</inline-code>, <inline-code>search_docs</inline-code>, and <inline-code>get_document</inline-code>.</item>
       <item><strong>Local CLI worker (<inline-code>alexandria agent-watch</inline-code>)</strong> — keep subscriptions local with zero server keys by watching open <inline-code>@agent</inline-code> comments with <inline-code>claude -p</inline-code>, <inline-code>codex exec -</inline-code>, or <inline-code>ollama run</inline-code>.</item>
     </list>
 
@@ -279,7 +279,7 @@ alexandria agent-watch all --cmd "claude -p"</code>
   <section id="agents">
     <heading>Connecting AI Agents (MCP, MCP Apps &amp; HTTP API)</heading>
     <paragraph>
-      Alexandria exposes <strong>21 MCP tools</strong> plus an
+      Alexandria exposes <strong>23 MCP tools</strong> plus an
       <strong>MCP Apps (<inline-code>ui://</inline-code>)</strong> preview card resource
       (<inline-code>ui://alexandria/documents/{id}/preview</inline-code>) <cite ref="ref-mcp-apps">[5]</cite>
       over Streamable HTTP at <inline-code>/mcp</inline-code>, with both
@@ -321,9 +321,9 @@ alexandria agent-watch all --cmd "claude -p"</code>
     <list id="list-tools" ordered="false">
       <item><strong>Publishing</strong> — <inline-code>alexandria_validate</inline-code>, <inline-code>alexandria_publish</inline-code>, <inline-code>alexandria_publish_markdown</inline-code>, <inline-code>alexandria_publish_html</inline-code>.</item>
       <item><strong>Reading &amp; history</strong> — <inline-code>alexandria_list_documents</inline-code>, <inline-code>alexandria_get_document</inline-code>, <inline-code>alexandria_list_versions</inline-code>, <inline-code>alexandria_get_source</inline-code>, <inline-code>alexandria_get_manifest</inline-code>, <inline-code>alexandria_get_ast</inline-code>.</item>
-      <item><strong>Comments &amp; proposals</strong> — <inline-code>alexandria_list_annotations</inline-code>, <inline-code>alexandria_create_annotation</inline-code>, <inline-code>alexandria_add_definition</inline-code>, <inline-code>alexandria_review_annotation</inline-code>, <inline-code>alexandria_incorporate_proposals</inline-code>.</item>
+      <item><strong>Comments &amp; proposals</strong> — <inline-code>alexandria_list_annotations</inline-code>, <inline-code>alexandria_create_annotation</inline-code>, <inline-code>alexandria_add_definition</inline-code>, <inline-code>alexandria_add_footnote</inline-code>, <inline-code>alexandria_review_annotation</inline-code>, <inline-code>alexandria_incorporate_proposals</inline-code>.</item>
       <item><strong>Live co-editing</strong> — <inline-code>alexandria_apply_edit</inline-code>, <inline-code>alexandria_propose_suggestion</inline-code>.</item>
-      <item><strong>Diff, restore, fork &amp; backlinks</strong> — <inline-code>alexandria_diff_versions</inline-code>, <inline-code>alexandria_restore_version</inline-code>, <inline-code>alexandria_fork_document</inline-code>, <inline-code>alexandria_list_backlinks</inline-code>.</item>
+      <item><strong>Diff, restore, fork, subpages &amp; backlinks</strong> — <inline-code>alexandria_diff_versions</inline-code>, <inline-code>alexandria_restore_version</inline-code>, <inline-code>alexandria_fork_document</inline-code>, <inline-code>alexandria_create_subpage</inline-code>, <inline-code>alexandria_list_backlinks</inline-code>.</item>
       <item><strong>MCP Apps UI resource</strong> — <inline-code>ui://alexandria/documents/{id}/preview</inline-code> (<inline-code>text/html;profile=mcp-app</inline-code>).</item>
     </list>
   </section>
@@ -410,7 +410,7 @@ alexandria agent-watch all --cmd "claude -p"</code>
 
     <list id="list-guides" ordered="false">
       <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/publishing.md">Publishing Guide</link> — Semantic XML, GitHub Flavored Markdown, HTML reports, and <inline-code>/md</inline-code> exports.</item>
-      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/mcp.md">MCP Integration Guide</link> — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 21 tools + MCP Apps.</item>
+      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/mcp.md">MCP Integration Guide</link> — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 23 tools + MCP Apps.</item>
       <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/collaboration.md">Collaboration, Roles &amp; Annotations</link> — RBAC, review mode, live Yjs co-editing, and sandboxed report commenting.</item>
       <item><link href="https://alexandria.phin.tech/settings/mcp">In-app MCP Guide</link> — copy-ready connection snippets using this instance's live URL.</item>
     </list>

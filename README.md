@@ -39,7 +39,7 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 - **Notifications Inbox**: `/notifications` — comments, `@agent` requests, reviews, restores, plus optional HTTPS webhook dispatch
 - **Manage / Admin**: `/documents/:slug/manage` — version history, `private`/`shared` visibility, folders, templates, webhooks, backlinks, RBAC collaborators (`author`/`editor`/`commenter`/`viewer`), SHA-256 metadata, provenance/context, portable HTML export, and source artifacts
 - **REST API v1**: `/api/v1/*` (contract in [spec/api/openapi.yaml](spec/api/openapi.yaml))
-- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 20 tools + MCP Apps `ui://` preview resource) + OAuth 2.1 discovery
+- **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 23 tools + MCP Apps `ui://` preview resource) + OAuth 2.1 discovery
 - **In-app MCP Guide**: `/settings/mcp` — copy-ready snippets for Gemini App, Gemini CLI, Claude Code, Cursor, and Codex
 - **Publishing formats**: Semantic XML (`/documents/new?mode=xml`), GitHub Flavored Markdown (`/documents/new?mode=markdown`), and sandboxed HTML reports (`/documents/new?mode=html`)
 - **OIDC / SSO (optional)**: `/api/v1/auth/oidc/config`, `/auth/oidc/login`, `/auth/oidc/callback` (`assent`)

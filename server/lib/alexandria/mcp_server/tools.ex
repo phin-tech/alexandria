@@ -1146,4 +1146,104 @@ defmodule Alexandria.MCPServer.Tools do
       {:reply, resp, frame}
     end
   end
+
+  # ---------------------------------------------------------------------------
+  # 23. alexandria_add_footnote
+  # ---------------------------------------------------------------------------
+  defmodule AddFootnote do
+    @moduledoc "Propose an open footnote annotation awaiting human approval before incorporation into vN+1. Requires bearer auth and commenter/editor/author role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_add_footnote"
+
+    alias Alexandria.MCPServer.Tools
+    alias Alexandria.YDoc
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :node_id, :string, required: true, description: "Target stable node_id"
+      field :body, :string, required: true, description: "Footnote text"
+      field :title, :string, description: "Optional short heading"
+      field :anchor_quote, :string, description: "Optional quoted passage"
+      field :agent_name, :string, description: "Optional agent identifier stored in origin metadata"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      doc_id = Tools.get_arg(params, :document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, doc_id, :comment, fn user, doc, _role ->
+          agent = Tools.get_arg(params, :agent_name) || "mcp-agent"
+
+          attrs = %{
+            "node_id" => Tools.get_arg(params, :node_id),
+            "kind" => "footnote",
+            "title" => Tools.get_arg(params, :title),
+            "body" => Tools.get_arg(params, :body),
+            "anchor_quote" => Tools.get_arg(params, :anchor_quote),
+            "origin" => %{"agent" => agent}
+          }
+
+          case Annotations.create(user, doc, attrs) do
+            {:ok, ann} ->
+              Phoenix.PubSub.broadcast(Alexandria.PubSub, YDoc.topic(doc), {:annotations_updated, doc.id})
+              Tools.ok(%{"annotation" => Presenters.annotation(ann), "approval_required" => true})
+
+            {:error, :forbidden} ->
+              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot add footnotes"})
+
+            {:error, %Ecto.Changeset{} = cs} ->
+              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # 24. alexandria_create_subpage
+  # ---------------------------------------------------------------------------
+  defmodule CreateSubpage do
+    @moduledoc "Create a new Markdown subpage/tab nested under a parent document. Requires bearer auth and editor/author role on the parent."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_create_subpage"
+
+    alias Alexandria.MCPServer.Tools
+
+    schema do
+      field :parent_document_id, :string, required: true, description: "Parent document UUID or slug"
+      field :title, :string, required: true, description: "Title for the new subpage tab"
+      field :markdown, :string, description: "Optional initial Markdown body"
+    end
+
+    @impl true
+    def execute(params, frame) do
+      parent_id = Tools.get_arg(params, :parent_document_id)
+
+      resp =
+        Tools.with_bearer_doc_role(frame, parent_id, :edit, fn user, parent_doc, _role ->
+          title = Tools.get_arg(params, :title) |> to_string() |> String.trim()
+          md = Tools.get_arg(params, :markdown) || "# #{title}\n\n"
+          root_id = parent_doc.parent_document_id || parent_doc.id
+
+          case Publishing.publish_new(user, %{
+                 "kind" => "markdown",
+                 "markdown" => md,
+                 "title" => title,
+                 "visibility" => parent_doc.visibility,
+                 "provenance" => %{"notes" => "Subpage of #{Documents.public_id(parent_doc)}"}
+               }) do
+            {:ok, %{document: child} = res} ->
+              {:ok, updated} = Documents.update_metadata(child, %{parent_document_id: root_id, folder: parent_doc.folder})
+              Tools.handle_publish_result({:ok, %{res | document: updated}})
+
+            err ->
+              Tools.handle_publish_result(err)
+          end
+        end)
+
+      {:reply, resp, frame}
+    end
+  end
 end

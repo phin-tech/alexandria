@@ -49,4 +49,14 @@ defmodule Alexandria.AITest do
     assert AI.completions_url("https://api.openai.com/v1/") == "https://api.openai.com/v1/chat/completions"
     assert AI.completions_url("https://api.openai.com/v1/chat/completions") == "https://api.openai.com/v1/chat/completions"
   end
+
+  test "exposes apply_edit only to document owner/editors" do
+    owner = %Alexandria.Accounts.User{id: "11111111-1111-1111-1111-111111111111"}
+    doc = %Alexandria.Documents.Document{id: "22222222-2222-2222-2222-222222222222", owner_id: owner.id, visibility: "shared"}
+    names = Alexandria.AI.AgentTools.definitions(owner, doc) |> Enum.map(& &1.name)
+
+    for expected <- ~w(add_definition propose_revision add_footnote add_comment list_glossary list_annotations list_backlinks search_docs get_document apply_edit) do
+      assert expected in names
+    end
+  end
 end

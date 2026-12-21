@@ -495,7 +495,7 @@ export const MermaidFigureNode = Node.create({
       toggleBtn.className = 'editor-figure-toggle';
       toggleBtn.textContent = 'Edit source';
 
-      toolbar.append(formatSelect, toggleBtn);
+      toolbar.append(toggleBtn);
 
       const preview = document.createElement('div');
       preview.className = 'figure-diagram-svg editor-figure-preview';
@@ -523,7 +523,7 @@ export const MermaidFigureNode = Node.create({
       captionInput.className = 'editor-figure-caption-input';
       captionInput.placeholder = 'Figure caption…';
 
-      metaRow.append(altInput, captionInput);
+      metaRow.append(formatSelect, altInput, captionInput);
       sourcePanel.append(textarea, metaRow);
 
       const figcaption = document.createElement('figcaption');

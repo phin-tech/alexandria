@@ -86,24 +86,27 @@ defmodule AlexandriaWeb.LibraryLive do
         </p>
       </div>
     <% else %>
-      <div class="doc-grid">
+      <div class="doc-list">
         <%= for doc <- @documents do %>
-          <a href={~p"/documents/#{Documents.public_id(doc)}"} class="doc-card">
-            <div class="doc-card-top">
+          <a href={~p"/documents/#{Documents.public_id(doc)}"} class="doc-row">
+            <div class="doc-row-main">
+              <div class="doc-row-heading">
+                <h2 class="doc-row-title"><%= doc.title %></h2>
+                <span :if={doc.tags != []} class="doc-row-tags">
+                  <%= for tag <- doc.tags do %>
+                    <span class="tag"><%= tag %></span>
+                  <% end %>
+                </span>
+              </div>
+              <p :if={doc.subtitle || doc.summary} class="doc-row-subtitle">
+                <%= doc.subtitle || doc.summary %>
+              </p>
+            </div>
+            <div class="doc-row-meta">
               <.visibility_badge visibility={doc.visibility} />
-              <span class="mono" style="color: var(--ink-muted);">v<%= doc.latest_version %></span>
-            </div>
-            <h2 class="doc-card-title"><%= doc.title %></h2>
-            <p :if={doc.subtitle} class="doc-card-subtitle"><%= doc.subtitle %></p>
-            <p :if={doc.summary} class="doc-card-summary"><%= doc.summary %></p>
-            <div :if={doc.tags != []} class="tag-row">
-              <%= for tag <- doc.tags do %>
-                <span class="tag"><%= tag %></span>
-              <% end %>
-            </div>
-            <div class="doc-card-footer">
               <.status_badge status={doc.status} />
-              <span><%= format_timestamp(doc.updated_at) %></span>
+              <span class="mono doc-row-ver">v<%= doc.latest_version %></span>
+              <span class="doc-row-date"><%= format_timestamp(doc.updated_at) %></span>
             </div>
           </a>
         <% end %>

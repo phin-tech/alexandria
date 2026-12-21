@@ -9,6 +9,163 @@
   }
 
   const Hooks = {
+    HtmlReportBridge: {
+      mounted() {
+        const expectedOrigin = this.el.dataset.sandboxOrigin || "";
+        const canComment = this.el.dataset.canComment === "true";
+        let pendingSelection = null;
+
+        const getFrame = () => this.el.querySelector("[data-report-frame]");
+
+        const parseAnchors = () => {
+          try {
+            const parsed = JSON.parse(this.el.dataset.anchors || "[]");
+            return Array.isArray(parsed) ? parsed : [];
+          } catch (_) {
+            return [];
+          }
+        };
+
+        const sendHighlights = () => {
+          const frame = getFrame();
+          if (!frame || !frame.contentWindow) return;
+          frame.contentWindow.postMessage(
+            { type: "alexandria:highlight_all", quotes: parseAnchors() },
+            "*"
+          );
+        };
+
+        const applyComposerQuote = (sel) => {
+          const qInput = this.el.querySelector("[data-quote-input]");
+          const pInput = this.el.querySelector("[data-prefix-input]");
+          const sInput = this.el.querySelector("[data-suffix-input]");
+          const preview = this.el.querySelector("[data-quote-preview]");
+          const textEl = this.el.querySelector("[data-quote-text]");
+          const floatBtn = this.el.querySelector("[data-float-quote]");
+
+          if (sel && sel.quote) {
+            pendingSelection = sel;
+            if (qInput) qInput.value = sel.quote;
+            if (pInput) pInput.value = sel.prefix || "";
+            if (sInput) sInput.value = sel.suffix || "";
+            if (textEl) {
+              const clipped =
+                sel.quote.length > 140 ? `${sel.quote.slice(0, 140)}…` : sel.quote;
+              textEl.textContent = `“${clipped}”`;
+            }
+            if (preview) preview.hidden = false;
+            if (floatBtn && canComment) floatBtn.hidden = false;
+          } else {
+            pendingSelection = null;
+            if (qInput) qInput.value = "";
+            if (pInput) pInput.value = "";
+            if (sInput) sInput.value = "";
+            if (preview) preview.hidden = true;
+            if (floatBtn) floatBtn.hidden = true;
+          }
+        };
+
+        const onMessage = (e) => {
+          const frame = getFrame();
+          if (!frame || e.source !== frame.contentWindow) return;
+          // Opaque sandbox iframes without allow-same-origin report origin "null".
+          if (e.origin !== "null" && e.origin !== expectedOrigin) return;
+          const data = e.data;
+          if (!data || typeof data !== "object") return;
+
+          if (data.type === "alexandria:bridge_ready") {
+            sendHighlights();
+          } else if (data.type === "alexandria:selection" && canComment) {
+            const quote = typeof data.quote === "string" ? data.quote.trim().slice(0, 400) : "";
+            const prefix = typeof data.prefix === "string" ? data.prefix.slice(0, 64) : "";
+            const suffix = typeof data.suffix === "string" ? data.suffix.slice(0, 64) : "";
+            if (quote.length >= 2) {
+              applyComposerQuote({ quote, prefix, suffix });
+            } else if (!this.el.querySelector("[data-comment-textarea]")?.value?.trim()) {
+              applyComposerQuote(null);
+            }
+          } else if (data.type === "alexandria:scroll_result" && data.id) {
+            const miss = this.el.querySelector(`[data-miss-id="${CSS.escape(String(data.id))}"]`);
+            if (miss) miss.hidden = Boolean(data.found);
+          }
+        };
+
+        const onClick = (e) => {
+          const clearBtn = e.target.closest("[data-quote-clear]");
+          if (clearBtn) {
+            e.preventDefault();
+            applyComposerQuote(null);
+            return;
+          }
+
+          const floatBtn = e.target.closest("[data-float-quote]");
+          if (floatBtn && pendingSelection) {
+            const sel = pendingSelection;
+            this.pushEvent("report_toggle_comments", {});
+            window.setTimeout(() => {
+              applyComposerQuote(sel);
+              this.el.querySelector("[data-comment-textarea]")?.focus();
+            }, 60);
+            return;
+          }
+
+          const quoteBtn = e.target.closest("[data-scroll-quote]");
+          if (quoteBtn) {
+            const frame = getFrame();
+            if (!frame || !frame.contentWindow) return;
+            const id = quoteBtn.dataset.scrollId || null;
+            if (id) {
+              const miss = this.el.querySelector(`[data-miss-id="${CSS.escape(id)}"]`);
+              if (miss) miss.hidden = true;
+            }
+            frame.contentWindow.postMessage(
+              {
+                type: "alexandria:scroll_to",
+                id,
+                quote: quoteBtn.dataset.scrollQuote || "",
+                prefix: quoteBtn.dataset.scrollPrefix || "",
+                suffix: quoteBtn.dataset.scrollSuffix || "",
+              },
+              "*"
+            );
+          }
+        };
+
+        const onSubmit = (e) => {
+          if (e.target.closest("[data-report-composer]")) {
+            window.setTimeout(() => applyComposerQuote(null), 50);
+          }
+        };
+
+        window.addEventListener("message", onMessage);
+        this.el.addEventListener("click", onClick);
+        this.el.addEventListener("submit", onSubmit);
+        sendHighlights();
+
+        this._cleanup = () => {
+          window.removeEventListener("message", onMessage);
+          this.el.removeEventListener("click", onClick);
+          this.el.removeEventListener("submit", onSubmit);
+        };
+      },
+      updated() {
+        const frame = this.el.querySelector("[data-report-frame]");
+        if (!frame || !frame.contentWindow) return;
+        let quotes = [];
+        try {
+          const parsed = JSON.parse(this.el.dataset.anchors || "[]");
+          if (Array.isArray(parsed)) quotes = parsed;
+        } catch (_) {}
+        frame.contentWindow.postMessage(
+          { type: "alexandria:highlight_all", quotes },
+          "*"
+        );
+      },
+      destroyed() {
+        this._cleanup?.();
+      },
+    },
+
     SelectionAnnotate: {
       mounted() {
         const canComment = this.el.dataset.canComment === "true";

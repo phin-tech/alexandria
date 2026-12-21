@@ -3024,7 +3024,91 @@ a:hover {
 .html-report-stage {
   flex: 1;
   min-width: 0;
+  position: relative;
   background: #ffffff;
+}
+
+.html-report-float-quote {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 5;
+  padding: 0.45rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+}
+
+.html-report-float-quote:hover {
+  background: var(--accent-soft);
+}
+
+.html-report-composer-quote {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
+  margin-bottom: 0.45rem;
+  padding: 0.38rem 0.55rem;
+  border-left: 2px solid #f59e0b;
+  border-radius: 0 5px 5px 0;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.html-report-composer-quote-text {
+  min-width: 0;
+  word-break: break-word;
+}
+
+.html-report-quote-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 0.15rem;
+  opacity: 0.75;
+}
+
+.html-report-quote-clear:hover {
+  opacity: 1;
+}
+
+.html-report-quote-btn {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin: 0.25rem 0 0.4rem;
+  padding: 0.32rem 0.52rem;
+  border: 0;
+  border-left: 2px solid #f59e0b;
+  border-radius: 0 5px 5px 0;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 0.77rem;
+  line-height: 1.4;
+  cursor: pointer;
+  word-break: break-word;
+}
+
+.html-report-quote-btn:hover {
+  filter: brightness(0.96);
+}
+
+.html-report-quote-miss {
+  margin: -0.25rem 0 0.35rem;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-style: italic;
 }
 
 .html-report-frame {

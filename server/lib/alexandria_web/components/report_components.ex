@@ -33,15 +33,31 @@ defmodule AlexandriaWeb.ReportComponents do
     {roots, replies_by_parent} = group_threads(assigns.comments)
     open_count = Enum.count(roots, &(&1.status == "open"))
 
+    anchors =
+      roots
+      |> Enum.filter(&(&1.status == "open" and is_binary(&1.anchor_quote) and &1.anchor_quote != ""))
+      |> Enum.map(fn r ->
+        %{id: r.id, quote: r.anchor_quote, prefix: r.prefix || "", suffix: r.suffix || ""}
+      end)
+
     assigns =
       assigns
       |> assign(:roots, roots)
       |> assign(:replies_by_parent, replies_by_parent)
       |> assign(:root_count, length(roots))
       |> assign(:open_count, open_count)
+      |> assign(:anchors_json, Jason.encode!(anchors))
+      |> assign(:sandbox_origin, Alexandria.Sandbox.sandbox_origin())
 
     ~H"""
-    <div class="html-report-shell">
+    <div
+      id={"html-report-shell-#{@doc.id}-v#{@version.version}"}
+      class="html-report-shell"
+      phx-hook="HtmlReportBridge"
+      data-sandbox-origin={@sandbox_origin}
+      data-anchors={@anchors_json}
+      data-can-comment={to_string(@can_comment)}
+    >
       <header class="html-report-topbar">
         <div class="html-report-topbar-left">
           <a href={~p"/"} class="html-report-back">← Library</a>
@@ -97,7 +113,17 @@ defmodule AlexandriaWeb.ReportComponents do
             referrerpolicy="no-referrer"
             title={@doc.title}
             class="html-report-frame"
+            data-report-frame
           ></iframe>
+          <button
+            :if={@can_comment and not @comments_open}
+            type="button"
+            class="html-report-float-quote"
+            data-float-quote
+            hidden
+          >
+            Comment on selection
+          </button>
         </div>
 
         <aside :if={@comments_open} class="html-report-comments" aria-label="Document comments">
@@ -109,16 +135,24 @@ defmodule AlexandriaWeb.ReportComponents do
             <button type="button" phx-click="report_toggle_comments" class="html-report-close" aria-label="Close comments">×</button>
           </div>
 
-          <form :if={@can_comment} phx-submit="report_add_comment" class="html-report-composer">
+          <form :if={@can_comment} phx-submit="report_add_comment" class="html-report-composer" data-report-composer>
+            <input type="hidden" name="anchor_quote" value="" data-quote-input />
+            <input type="hidden" name="prefix" value="" data-prefix-input />
+            <input type="hidden" name="suffix" value="" data-suffix-input />
+            <div class="html-report-composer-quote" data-quote-preview hidden>
+              <span class="html-report-composer-quote-text" data-quote-text></span>
+              <button type="button" class="html-report-quote-clear" data-quote-clear aria-label="Remove quote reference">×</button>
+            </div>
             <textarea
               name="body"
               rows="3"
               required
-              placeholder="Leave a comment on this report…"
+              placeholder="Leave a comment — or highlight text in the report to reference it…"
               class="html-report-textarea"
+              data-comment-textarea
             ></textarea>
             <div class="html-report-composer-actions">
-              <span class="html-report-hint">Document comment · v<%= @version.version %></span>
+              <span class="html-report-hint">v<%= @version.version %> · best-effort text anchor</span>
               <button type="submit" class="btn btn-primary btn-sm">Comment</button>
             </div>
           </form>
@@ -140,6 +174,21 @@ defmodule AlexandriaWeb.ReportComponents do
                     <span :if={thread.status == "accepted"} class="html-report-resolved-tag">Resolved</span>
                     <span class="html-report-ver-tag">v<%= thread.version_number %></span>
                   </span>
+                </div>
+                <button
+                  :if={is_binary(thread.anchor_quote) and thread.anchor_quote != ""}
+                  type="button"
+                  class="html-report-quote-btn"
+                  data-scroll-quote={thread.anchor_quote}
+                  data-scroll-prefix={thread.prefix || ""}
+                  data-scroll-suffix={thread.suffix || ""}
+                  data-scroll-id={thread.id}
+                  title="Jump to referenced text in report"
+                >
+                  “<%= String.slice(thread.anchor_quote, 0, 140) %><%= if String.length(thread.anchor_quote) > 140, do: "…" %>”
+                </button>
+                <div class="html-report-quote-miss" data-miss-id={thread.id} hidden>
+                  Reference text not found in this version
                 </div>
                 <p class="html-report-card-body"><%= thread.body %></p>
 
@@ -269,17 +318,24 @@ defmodule AlexandriaWeb.ReportComponents do
     {:noreply, assign(socket, :report_replying_id, nil)}
   end
 
-  def handle_report_event("report_add_comment", %{"body" => body}, socket) do
+  def handle_report_event("report_add_comment", params, socket) do
     user = socket.assigns[:current_user]
     doc = socket.assigns.doc
     ver_num = if(socket.assigns.version, do: socket.assigns.version.version, else: doc.latest_version)
+    body = params |> Map.get("body", "") |> String.trim()
 
-    case Annotations.create(user, doc, %{
-           "node_id" => "document",
-           "kind" => "comment",
-           "body" => String.trim(body),
-           "version" => ver_num
-         }) do
+    attrs =
+      %{
+        "node_id" => "document",
+        "kind" => "comment",
+        "body" => body,
+        "version" => ver_num
+      }
+      |> put_optional_anchor("anchor_quote", Map.get(params, "anchor_quote"), 400)
+      |> put_optional_anchor("prefix", Map.get(params, "prefix"), 64)
+      |> put_optional_anchor("suffix", Map.get(params, "suffix"), 64)
+
+    case Annotations.create(user, doc, attrs) do
       {:ok, _ann} ->
         broadcast(socket)
         {:noreply, assign(socket, :report_comments, list_document_comments(doc))}
@@ -353,6 +409,17 @@ defmodule AlexandriaWeb.ReportComponents do
         {:noreply, socket}
     end
   end
+
+  defp put_optional_anchor(map, _key, nil, _max), do: map
+
+  defp put_optional_anchor(map, key, val, max) when is_binary(val) do
+    case String.trim(val) do
+      "" -> map
+      trimmed -> Map.put(map, key, String.slice(trimmed, 0, max))
+    end
+  end
+
+  defp put_optional_anchor(map, _key, _val, _max), do: map
 
   defp broadcast(socket) do
     Phoenix.PubSub.broadcast(Alexandria.PubSub, socket.assigns.topic, {:annotations_updated, socket.assigns.doc.id})

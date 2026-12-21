@@ -91,6 +91,7 @@ defmodule Alexandria.HtmlReportsTest do
 
     assert dl_conn.status == 200
     assert dl_conn.resp_body =~ "Interactive Report"
+    refute dl_conn.resp_body =~ "data-alexandria-bridge"
     assert ["nosniff"] = get_resp_header(dl_conn, "x-content-type-options")
     assert [disp] = get_resp_header(dl_conn, "content-disposition")
     assert disp =~ "attachment;"
@@ -110,6 +111,7 @@ defmodule Alexandria.HtmlReportsTest do
     sb_conn = Plug.Test.conn(:get, "/sandbox/reports/#{token}") |> SandboxPlug.call([])
     assert sb_conn.status == 200
     assert sb_conn.resp_body =~ "window.__ran = true"
+    assert sb_conn.resp_body =~ "data-alexandria-bridge"
     [sb_csp] = get_resp_header(sb_conn, "content-security-policy")
     assert sb_csp =~ "connect-src data: blob:"
     assert sb_csp =~ "form-action 'none'"

@@ -322,6 +322,55 @@
     </callout>
   </section>
 
+  <section id="examples">
+    <heading>Example Documents &amp; Guides</heading>
+    <paragraph>
+      Explore live shared examples published on this Alexandria instance to see each
+      format and feature in action:
+    </paragraph>
+
+    <table id="tbl-examples">
+      <caption>Live example documents on alexandria.phin.tech</caption>
+      <columns>
+        <column align="left">Document</column>
+        <column align="center">Format</column>
+        <column align="left">What It Demonstrates</column>
+        <column align="center">Markdown View</column>
+      </columns>
+      <row>
+        <cell><link href="https://alexandria.phin.tech/documents/istio-migration-proposal">Istio Migration Proposal</link></cell>
+        <cell><inline-code>xml</inline-code></cell>
+        <cell>Comparisons, definitions, YAML code, benchmark table, bar chart, ASCII diagram, callout, and references</cell>
+        <cell><link href="https://alexandria.phin.tech/documents/istio-migration-proposal/md">/md</link></cell>
+      </row>
+      <row>
+        <cell><link href="https://alexandria.phin.tech/documents/excalidraw-and-html-demo">Excalidraw &amp; Self-Contained HTML Demo</link></cell>
+        <cell><inline-code>xml</inline-code></cell>
+        <cell>Sanitized <inline-code>.excalidraw</inline-code>/SVG embeds and offline self-contained HTML export</cell>
+        <cell><link href="https://alexandria.phin.tech/documents/excalidraw-and-html-demo/md">/md</link></cell>
+      </row>
+      <row>
+        <cell><link href="https://alexandria.phin.tech/documents/q4-cohort-retention">Q4 Cohort Retention &amp; Experiment Readout</link></cell>
+        <cell><inline-code>html</inline-code></cell>
+        <cell>Interactive report running in the isolated sandbox origin with quote-anchored commenting</cell>
+        <cell>—</cell>
+      </row>
+      <row>
+        <cell><link href="https://alexandria.phin.tech/documents/the-lord-of-the-rings">The Lord of the Rings</link></cell>
+        <cell><inline-code>xml</inline-code></cell>
+        <cell>Rich narrative publishing, structured sections, and collaborative reader view</cell>
+        <cell><link href="https://alexandria.phin.tech/documents/the-lord-of-the-rings/md">/md</link></cell>
+      </row>
+    </table>
+
+    <list id="list-guides" ordered="false">
+      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/publishing.md">Publishing Guide</link> — Semantic XML, GitHub Flavored Markdown, HTML reports, and <inline-code>/md</inline-code> exports.</item>
+      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/mcp.md">MCP Integration Guide</link> — OAuth 2.1, bearer tokens, Gemini App, Gemini CLI, Claude Code, Cursor, Codex, and all 16 tools.</item>
+      <item><link href="https://github.com/phin-tech/alexandria/blob/main/docs/collaboration.md">Collaboration, Roles &amp; Annotations</link> — RBAC, review mode, live Yjs co-editing, and sandboxed report commenting.</item>
+      <item><link href="https://alexandria.phin.tech/settings/mcp">In-app MCP Guide</link> — copy-ready connection snippets using this instance's live URL.</item>
+    </list>
+  </section>
+
   <references id="refs">
     <reference id="ref-mcp">
       <title>Model Context Protocol Specification</title>

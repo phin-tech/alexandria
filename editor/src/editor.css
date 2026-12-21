@@ -927,9 +927,21 @@
 
 .editor-figure-image[src$=".svg"],
 .editor-figure-image[src^="data:image/svg+xml"] {
-  background: #faf9f6;
-  padding: 1rem;
+  background: transparent;
+  padding: 0.75rem;
   border-radius: var(--radius-sm);
+}
+
+:root[data-theme="dark"] .editor-figure-image[src$=".svg"],
+:root[data-theme="dark"] .editor-figure-image[src^="data:image/svg+xml"] {
+  filter: invert(0.93) hue-rotate(180deg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .editor-figure-image[src$=".svg"],
+  :root:not([data-theme="light"]) .editor-figure-image[src^="data:image/svg+xml"] {
+    filter: invert(0.93) hue-rotate(180deg);
+  }
 }
 
 .editor-figure-code-wrap {

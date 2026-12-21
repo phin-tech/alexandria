@@ -669,8 +669,20 @@ a:focus-visible {
 
 .figure-image[src$=".svg"],
 .figure-image[src^="data:image/svg+xml"] {
-  background: #faf9f6;
-  padding: 1rem;
+  background: transparent;
+  padding: 0.75rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .figure-image[src$=".svg"],
+  :root:not([data-theme="light"]) .figure-image[src^="data:image/svg+xml"] {
+    filter: invert(0.93) hue-rotate(180deg);
+  }
+}
+
+:root[data-theme="dark"] .figure-image[src$=".svg"],
+:root[data-theme="dark"] .figure-image[src^="data:image/svg+xml"] {
+  filter: invert(0.93) hue-rotate(180deg);
 }
 
 .figure-omitted {

@@ -373,14 +373,14 @@ defmodule Alexandria.AI do
   def test_connection(user) do
     case resolve_config(user) do
       :none -> {:error, :not_configured}
-      {:ok, cfg} -> call_req_llm(cfg, "Reply with the single word: ok", max_tokens: 16)
+      {:ok, cfg} -> call_req_llm(cfg, "Reply with the single word: ok", max_tokens: 256)
     end
   end
 
   def test_instance_connection do
     case instance_config(get_instance_settings()) do
       :none -> {:error, :not_configured}
-      {:ok, cfg} -> call_req_llm(cfg, "Reply with the single word: ok", max_tokens: 16)
+      {:ok, cfg} -> call_req_llm(cfg, "Reply with the single word: ok", max_tokens: 256)
     end
   end
 
@@ -470,7 +470,17 @@ defmodule Alexandria.AI do
             {:ok, %{body: String.trim(text), model: cfg.model, provider: cfg.provider, source: cfg.source}}
 
           _ ->
-            {:error, :empty_response}
+            # Reasoning/thinking models may exhaust max_tokens before emitting final text.
+            thinking = ReqLLM.Response.thinking(response)
+            finish = Map.get(response, :finish_reason)
+
+            cond do
+              is_binary(thinking) and String.trim(thinking) != "" ->
+                {:error, {:empty_text_only_thinking, finish_reason: finish}}
+
+              true ->
+                {:error, {:empty_response, finish_reason: finish}}
+            end
         end
 
       {:error, reason} ->

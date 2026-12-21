@@ -163,6 +163,8 @@ Alexandria supports pluggable authentication using established, audited librarie
 
 ## Decisions remaining
 
-Production external integrations (live S3/R2/MinIO adapter via `ex_aws_s3`, live Okta/Entra ID OIDC provider setup, standalone JWT/JWKS validation, CLI RFC 8628 SSO login, and OIDC `groups` claim mapping to document RBAC), optional inline character-level rich-text CRDT editing, and the open-source license remain to be configured/selected.
+Production external integrations (live S3/R2/MinIO adapter via `ex_aws_s3`, live Okta/Entra ID OIDC provider setup, standalone JWT/JWKS validation, CLI RFC 8628 SSO login, and OIDC `groups` claim mapping to document RBAC) remain to be configured/selected.
+
+License: Apache-2.0 (see `LICENSE`).
 
 Decided in V1–V3: XML Schema v1.0 (`spec/schema/document-v1.xsd`), standalone Svelte 5 SSR + `beautiful-mermaid` SVG renderer, `assent` (`Assent.Strategy.OIDC`) for browser OIDC, `anubis_mcp` for Streamable HTTP MCP, `author`/`editor`/`commenter`/`viewer` per-document RBAC, and `grove 0.2.0` as the V3 Tree CRDT.

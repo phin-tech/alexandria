@@ -922,6 +922,14 @@
   max-width: 100%;
   height: auto;
   margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.editor-figure-image[src$=".svg"],
+.editor-figure-image[src^="data:image/svg+xml"] {
+  background: #faf9f6;
+  padding: 1rem;
+  border-radius: var(--radius-sm);
 }
 
 .editor-figure-code-wrap {

@@ -664,6 +664,13 @@ a:focus-visible {
   height: auto;
   margin: 0 auto;
   border-radius: var(--radius-sm);
+  box-sizing: border-box;
+}
+
+.figure-image[src$=".svg"],
+.figure-image[src^="data:image/svg+xml"] {
+  background: #faf9f6;
+  padding: 1rem;
 }
 
 .figure-omitted {

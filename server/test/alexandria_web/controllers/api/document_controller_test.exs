@@ -139,4 +139,37 @@ defmodule AlexandriaWeb.API.DocumentControllerTest do
     # Now anonymous user can read
     assert conn |> get("/api/v1/documents/#{doc_id}") |> json_response(200)
   end
+
+  test "serves version-published SVG assets from /api/v1/documents/:id/assets/:name with strict CSP", %{
+    conn: conn,
+    owner_token: owner_token,
+    xml: xml
+  } do
+    svg = ~s{<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>}
+    svg_path = Path.join(System.tmp_dir!(), "flow_#{System.unique_integer([:positive])}.svg")
+    File.write!(svg_path, svg)
+    on_exit(fn -> File.rm(svg_path) end)
+
+    upload = %Plug.Upload{path: svg_path, filename: "flow.svg", content_type: "image/svg+xml"}
+
+    pub =
+      conn
+      |> put_req_header("authorization", "Bearer #{owner_token}")
+      |> post("/api/v1/documents", %{
+        "xml" => xml,
+        "visibility" => "shared",
+        "slug" => "doc-asset-fallback-test",
+        "assets" => [upload]
+      })
+      |> json_response(201)
+
+    slug = pub["document"]["slug"]
+    asset_conn = conn |> get("/api/v1/documents/#{slug}/assets/flow.svg")
+
+    assert asset_conn.status == 200
+    assert asset_conn.resp_body =~ "<rect"
+    assert ["image/svg+xml"] = get_resp_header(asset_conn, "content-type")
+    assert ["default-src 'none'"] = get_resp_header(asset_conn, "content-security-policy")
+    assert ["nosniff"] = get_resp_header(asset_conn, "x-content-type-options")
+  end
 end

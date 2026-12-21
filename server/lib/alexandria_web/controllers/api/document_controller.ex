@@ -462,18 +462,17 @@ defmodule AlexandriaWeb.API.DocumentController do
             serve_doc_upload(conn, doc, asset_name)
 
           asset ->
-            headers =
-              if asset.content_type == "image/svg+xml" do
-                [{"x-content-type-options", "nosniff"}, {"content-security-policy", "default-src 'none'"}]
-              else
-                [{"x-content-type-options", "nosniff"}]
-              end
-
-            serve_artifact(conn, asset.storage_key, asset.content_type, headers)
+            serve_artifact(conn, asset.storage_key, asset.content_type, asset_headers(asset.content_type))
         end
       end)
     end
   end
+
+  defp asset_headers("image/svg+xml"),
+    do: [{"x-content-type-options", "nosniff"}, {"content-security-policy", "default-src 'none'"}]
+
+  defp asset_headers(_),
+    do: [{"x-content-type-options", "nosniff"}]
 
   @allowed_image_types %{
     "image/png" => "png",
@@ -515,7 +514,19 @@ defmodule AlexandriaWeb.API.DocumentController do
       |> json(%{error: "invalid_asset_path", message: "Invalid asset name"})
     else
       with_readable_document(conn, id, fn doc ->
-        serve_doc_upload(conn, doc, name)
+        case Documents.get_version(doc, "latest") do
+          nil ->
+            serve_doc_upload(conn, doc, name)
+
+          version ->
+            case Documents.get_asset(version, name) do
+              nil ->
+                serve_doc_upload(conn, doc, name)
+
+              asset ->
+                serve_artifact(conn, asset.storage_key, asset.content_type, asset_headers(asset.content_type))
+            end
+        end
       end)
     end
   end

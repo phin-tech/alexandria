@@ -166,6 +166,15 @@ defmodule Alexandria.ReviewDecisionsTest do
     end
   end
 
+  test "pages link to versioned scripts and styles that exist" do
+    html = build_conn() |> get("/login") |> html_response(200)
+
+    for path <- ["/app.js", "/app.css", "/theme.js"] do
+      assert [url] = Regex.run(~r{#{Regex.escape(path)}\?v=\d+}, html)
+      assert build_conn() |> get(url) |> response(200)
+    end
+  end
+
   describe "live drafts" do
     defp edit_draft(doc, owner) do
       {:ok, _} = YDoc.apply_agent_edit(doc, %{"action" => "set_meta", "field" => "title", "value" => "Draft"}, owner)

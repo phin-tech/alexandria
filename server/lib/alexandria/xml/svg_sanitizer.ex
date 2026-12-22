@@ -9,6 +9,8 @@ defmodule Alexandria.XML.SvgSanitizer do
 
   require Record
 
+  alias Alexandria.XML.NameGuard
+
   Record.defrecordp(:xmlElement, Record.extract(:xmlElement, from_lib: "xmerl/include/xmerl.hrl"))
   Record.defrecordp(:xmlAttribute, Record.extract(:xmlAttribute, from_lib: "xmerl/include/xmerl.hrl"))
   Record.defrecordp(:xmlText, Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl"))
@@ -38,6 +40,10 @@ defmodule Alexandria.XML.SvgSanitizer do
     clip-rule rx ry
   ))
 
+  # xmerl also turns the xmlns value into an atom, so it is dropped before
+  # parsing and re-added to the root element afterwards.
+  @parsed_attrs MapSet.delete(@allowed_attrs, "xmlns")
+
   @doc """
   Validates and re-serializes an untrusted SVG binary, stripping dangerous
   elements/attributes and rejecting DTD/ENTITY declarations.
@@ -59,8 +65,16 @@ defmodule Alexandria.XML.SvgSanitizer do
       Regex.match?(~r/<!(?:DOCTYPE|ENTITY)\b/i, svg) ->
         {:error, :forbidden_entity}
 
+      Regex.match?(~r/&(?!(?:amp|lt|gt|quot|apos|#[0-9]{1,7}|#x[0-9a-fA-F]{1,6});)/, svg) ->
+        {:error, :forbidden_entity}
+
       true ->
-        parse_and_rebuild_svg(svg)
+        # Unknown elements become <script>, which rebuild_element/2 drops with its children.
+        with {:ok, guarded} <- NameGuard.neutralize_unknown(svg, @allowed_tags, @parsed_attrs, "script") do
+          parse_and_rebuild_svg(guarded)
+        else
+          {:error, _} -> {:error, :malformed_svg}
+        end
     end
   end
 
@@ -86,8 +100,11 @@ defmodule Alexandria.XML.SvgSanitizer do
         {:error, :not_svg_root}
       else
         case rebuild_element(doc, 0) do
-          {:ok, io} -> {:ok, IO.iodata_to_binary(io)}
-          {:error, reason} -> {:error, reason}
+          {:ok, ["<", "svg" | rest]} ->
+            {:ok, IO.iodata_to_binary([~s(<svg xmlns="http://www.w3.org/2000/svg") | rest])}
+
+          {:error, reason} ->
+            {:error, reason}
         end
       end
     catch

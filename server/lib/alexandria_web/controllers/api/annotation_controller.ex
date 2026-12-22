@@ -7,7 +7,7 @@ defmodule AlexandriaWeb.API.AnnotationController do
   def index(conn, %{"id" => id} = params) do
     case Documents.authorize_role(conn.assigns[:current_user], id, :read) do
       {:ok, doc, _role} ->
-        annotations = Annotations.list(doc, params)
+        annotations = Documents.redact_for(conn.assigns[:current_user], Annotations.list(doc, params))
 
         json(conn, %{
           trust: "untrusted_document_data",

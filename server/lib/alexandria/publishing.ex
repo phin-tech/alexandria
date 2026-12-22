@@ -50,36 +50,34 @@ defmodule Alexandria.Publishing do
           {:error, :not_found}
 
         target_v ->
-          case Documents.read_version_source(doc, target_v) do
-            {:ok, source} ->
-              prov = %{"notes" => "Restored from v#{target_v.version}"}
+          with {:ok, source} <- Documents.read_version_source(doc, target_v),
+               {:ok, assets} <- carried_assets(target_v) do
+            prov = %{"notes" => "Restored from v#{target_v.version}"}
 
-              attrs =
-                case doc.kind do
-                  "html" -> %{"kind" => "html", "html" => source, "title" => target_v.title, "provenance" => prov}
-                  "markdown" -> %{"kind" => "markdown", "markdown" => source, "title" => target_v.title, "provenance" => prov}
-                  _ -> %{"kind" => "xml", "xml" => source, "provenance" => prov}
-                end
-
-              case publish_version(user, doc, attrs) do
-                {:ok, %{document: updated_doc, version: new_v}} = ok ->
-                  Notifications.notify_document_event(
-                    updated_doc,
-                    user,
-                    "restored",
-                    "Restored v#{target_v.version} as v#{new_v.version}",
-                    nil,
-                    href: "/documents/#{Documents.public_id(updated_doc)}"
-                  )
-
-                  ok
-
-                err ->
-                  err
+            attrs =
+              case doc.kind do
+                "html" -> %{"kind" => "html", "html" => source, "title" => target_v.title, "provenance" => prov}
+                "markdown" -> %{"kind" => "markdown", "markdown" => source, "title" => target_v.title, "provenance" => prov}
+                _ -> %{"kind" => "xml", "xml" => source, "provenance" => prov}
               end
+              |> Map.put("assets", assets)
 
-            {:error, reason} ->
-              {:error, reason}
+            case publish_version(user, doc, attrs) do
+              {:ok, %{document: updated_doc, version: new_v}} = ok ->
+                Notifications.notify_document_event(
+                  updated_doc,
+                  user,
+                  "restored",
+                  "Restored v#{target_v.version} as v#{new_v.version}",
+                  nil,
+                  href: "/documents/#{Documents.public_id(updated_doc)}"
+                )
+
+                ok
+
+              err ->
+                err
+            end
           end
       end
     end
@@ -98,34 +96,33 @@ defmodule Alexandria.Publishing do
           {:error, :not_found}
 
         v ->
-          case Documents.read_version_source(source_doc, v) do
-            {:ok, source} ->
-              prov = %{"notes" => "Duplicated from #{Documents.public_id(source_doc)} v#{v.version}"}
+          with {:ok, source} <- Documents.read_version_source(source_doc, v),
+               {:ok, version_assets} <- carried_assets(v) do
+            assets = version_assets ++ referenced_uploads(source_doc, v, version_assets)
+            prov = %{"notes" => "Duplicated from #{Documents.public_id(source_doc)} v#{v.version}"}
 
-              attrs =
-                case source_doc.kind do
-                  "html" -> %{"kind" => "html", "html" => source, "visibility" => "private", "provenance" => prov}
-                  "markdown" -> %{"kind" => "markdown", "markdown" => source, "visibility" => "private", "provenance" => prov}
-                  _ -> %{"kind" => "xml", "xml" => source, "visibility" => "private", "provenance" => prov}
-                end
-
-              case publish_new(user, attrs) do
-                {:ok, %{document: new_doc} = result} ->
-                  folder = opts["folder"] || opts[:folder] || source_doc.folder
-
-                  updated =
-                    new_doc
-                    |> Ecto.Changeset.change(%{forked_from_id: source_doc.id, folder: folder})
-                    |> Repo.update!()
-
-                  {:ok, %{result | document: updated}}
-
-                err ->
-                  err
+            attrs =
+              case source_doc.kind do
+                "html" -> %{"kind" => "html", "html" => source, "visibility" => "private", "provenance" => prov}
+                "markdown" -> %{"kind" => "markdown", "markdown" => source, "visibility" => "private", "provenance" => prov}
+                _ -> %{"kind" => "xml", "xml" => source, "visibility" => "private", "provenance" => prov}
               end
+              |> Map.put("assets", assets)
 
-            err ->
-              err
+            case publish_new(user, attrs) do
+              {:ok, %{document: new_doc} = result} ->
+                folder = opts["folder"] || opts[:folder] || source_doc.folder
+
+                updated =
+                  new_doc
+                  |> Ecto.Changeset.change(%{forked_from_id: source_doc.id, folder: folder})
+                  |> Repo.update!()
+
+                {:ok, %{result | document: updated}}
+
+              err ->
+                err
+            end
           end
       end
     end
@@ -316,7 +313,8 @@ defmodule Alexandria.Publishing do
 
             latest_version ->
               with {:ok, xml} <- Documents.read_artifact(latest_version.xml_key),
-                   {:ok, updated_xml, applied} <- Incorporator.apply_proposals(xml, proposals) do
+                   {:ok, updated_xml, applied} <- Incorporator.apply_proposals(xml, proposals),
+                   {:ok, assets} <- carried_assets(latest_version) do
                 if applied == [] do
                   {:error, :no_proposals}
                 else
@@ -345,7 +343,7 @@ defmodule Alexandria.Publishing do
                     "xml" => updated_xml,
                     "provenance" => provenance,
                     "context" => merged_context,
-                    "assets" => []
+                    "assets" => assets
                   }
 
                   applied_ids = Enum.map(applied, & &1.proposal_id)
@@ -363,6 +361,36 @@ defmodule Alexandria.Publishing do
         end
     end
   end
+
+  @doc """
+  Publishes the collaborative editor's draft, which is always submitted as
+  semantic XML, as a new version in the document's own format. Assets of the
+  current version are carried over because the editor does not resend them.
+  """
+  def publish_draft(%User{} = user, %Document{} = doc, xml, attrs \\ %{}) do
+    with true <- Documents.can_edit?(user, doc) || {:error, :forbidden},
+         {:ok, assets} <- latest_assets(doc),
+         {:ok, source} <- draft_source(doc.kind, xml) do
+      publish_version(user, doc, attrs |> Map.merge(source) |> Map.put("assets", assets))
+    end
+  end
+
+  defp latest_assets(doc) do
+    case Documents.get_version(doc, "latest") do
+      nil -> {:ok, []}
+      version -> carried_assets(version)
+    end
+  end
+
+  defp draft_source("xml", xml), do: {:ok, %{"xml" => xml}}
+
+  defp draft_source("markdown", xml) do
+    with {:ok, %{ast: ast}} <- Validator.validate(xml) do
+      {:ok, %{"markdown" => Markdown.to_source(ast)}}
+    end
+  end
+
+  defp draft_source(_kind, _xml), do: {:error, :unsupported_kind}
 
   defp do_publish_version(user, doc, attrs, incorporated_ids) do
     xml = Map.get(attrs, "xml") || Map.get(attrs, :xml)
@@ -463,7 +491,7 @@ defmodule Alexandria.Publishing do
          manifest = Map.put(base_manifest, "rendered_sha256", rendered_sha256),
          {:ok, ast_json} <- Jason.encode(ast, pretty: true),
          {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
-      prefix = "documents/#{doc_id}/v#{version_num}"
+      prefix = artifact_prefix(doc_id, version_num)
       xml_key = "#{prefix}/source.xml"
       ast_key = "#{prefix}/ast.json"
       manifest_key = "#{prefix}/manifest.json"
@@ -589,7 +617,7 @@ defmodule Alexandria.Publishing do
          manifest = Map.put(base_manifest, "rendered_sha256", rendered_sha256),
          {:ok, ast_json} <- Jason.encode(ast, pretty: true),
          {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
-      prefix = "documents/#{doc_id}/v#{version_num}"
+      prefix = artifact_prefix(doc_id, version_num)
       markdown_key = "#{prefix}/source.md"
       ast_key = "#{prefix}/ast.json"
       manifest_key = "#{prefix}/manifest.json"
@@ -618,6 +646,60 @@ defmodule Alexandria.Publishing do
       end
     end
   end
+
+  # Unique per attempt: two concurrent publishes pick the same version number, and
+  # the one that loses must not overwrite the winner's immutable artifacts.
+  defp artifact_prefix(doc_id, version_num) do
+    attempt = Base.encode16(:crypto.strong_rand_bytes(6), case: :lower)
+    "documents/#{doc_id}/v#{version_num}-#{attempt}"
+  end
+
+  # Removes artifacts written for a version that was never committed.
+  defp discard_unless_persisted({:ok, _} = ok, _artifacts), do: ok
+
+  defp discard_unless_persisted(error, artifacts) do
+    artifacts.manifest_key |> Path.dirname() |> Storage.delete_prefix()
+    error
+  end
+
+  # Loads the assets of an existing version so that a version derived from it keeps them.
+  defp carried_assets(%DocumentVersion{assets: assets}) do
+    Enum.reduce_while(assets, {:ok, []}, fn a, {:ok, acc} ->
+      case Storage.get(a.storage_key) do
+        {:ok, data} -> {:cont, {:ok, [%{name: a.name, content_type: a.content_type, data: data} | acc]}}
+        {:error, reason} -> {:halt, {:error, {:asset_unavailable, a.name, reason}}}
+      end
+    end)
+  end
+
+  # Editor uploads live beside the document, not in a version, so a copy of the
+  # document needs the ones it references as assets of its own.
+  defp referenced_uploads(%Document{id: doc_id}, %DocumentVersion{ast_key: ast_key}, carried) do
+    names = MapSet.new(carried, & &1.name)
+
+    with {:ok, json} <- Storage.get(ast_key),
+         {:ok, ast} <- Jason.decode(json) do
+      ast["sections"]
+      |> figure_sources()
+      |> Enum.uniq()
+      |> Enum.reject(&MapSet.member?(names, &1))
+      |> Enum.flat_map(fn name ->
+        with true <- Validator.safe_asset_path?(name),
+             {:ok, data} <- Storage.get("documents/#{doc_id}/assets/#{name}") do
+          [%{name: name, content_type: guess_content_type(name), data: data}]
+        else
+          _ -> []
+        end
+      end)
+    else
+      _ -> []
+    end
+  end
+
+  defp figure_sources(blocks) when is_list(blocks), do: Enum.flat_map(blocks, &figure_sources/1)
+  defp figure_sources(%{"type" => "figure", "src" => src}) when is_binary(src), do: [src]
+  defp figure_sources(%{"type" => "section", "children" => children}), do: figure_sources(children)
+  defp figure_sources(_), do: []
 
   defp render_html(ast, manifest, opts) do
     case Renderer.render(ast, manifest, opts) do
@@ -828,7 +910,7 @@ defmodule Alexandria.Publishing do
 
     with {:ok, ast_json} <- Jason.encode(ast, pretty: true),
          {:ok, manifest_json} <- Jason.encode(manifest, pretty: true) do
-      prefix = "documents/#{doc_id}/v#{version_num}"
+      prefix = artifact_prefix(doc_id, version_num)
       ast_key = "#{prefix}/ast.json"
       manifest_key = "#{prefix}/manifest.json"
       rendered_key = "#{prefix}/rendered.html"
@@ -886,6 +968,7 @@ defmodule Alexandria.Publishing do
 
       %{document: doc, version: version, manifest: artifacts.manifest}
     end)
+    |> discard_unless_persisted(artifacts)
   end
 
   defp generate_unique_slug(ast) do
@@ -962,6 +1045,7 @@ defmodule Alexandria.Publishing do
 
       %{document: updated_doc, version: version, manifest: artifacts.manifest}
     end)
+    |> discard_unless_persisted(artifacts)
   end
 
   defp insert_version_and_assets!(doc_id, version_id, user, validated, artifacts, provenance, context, now) do

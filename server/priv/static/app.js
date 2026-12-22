@@ -355,7 +355,7 @@
                   },
                   body: JSON.stringify({
                     xml,
-                    provenance: { source: "tiptap-yjs-editor" },
+                    provenance: { harness: "tiptap-yjs-editor" },
                   }),
                 },
               );

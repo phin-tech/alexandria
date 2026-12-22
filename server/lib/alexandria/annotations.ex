@@ -28,6 +28,37 @@ defmodule Alexandria.Annotations do
     |> Repo.all()
   end
 
+  @doc """
+  Returns the open threads whose latest message came from a person rather than
+  an agent, oldest first, as `%{root: annotation, messages: new_messages}`.
+
+  `messages` holds everything people wrote since the last agent message. Once an
+  agent replies, or the thread is reviewed, it is no longer returned.
+  """
+  def list_awaiting_agent(%Document{} = doc) do
+    all = list(doc)
+    replies = Enum.group_by(all, & &1.parent_id)
+
+    for %Annotation{parent_id: nil, status: "open"} = root <- all,
+        new = [root | Map.get(replies, root.id, [])] |> Enum.reverse() |> Enum.take_while(&(not from_agent?(&1))),
+        new != [] do
+      %{root: root, messages: Enum.reverse(new)}
+    end
+  end
+
+  @doc """
+  The name to show for whoever wrote an annotation, or `nil` if unknown.
+
+  Agents post through a person's account, so they are shown as "Agent" rather
+  than under that person's name. Which agent it was stays in `origin`.
+  """
+  def author_label(%Annotation{origin: %{"agent" => agent}}) when is_binary(agent), do: "Agent"
+  def author_label(%Annotation{author: %User{name: name}}) when is_binary(name) and name != "", do: name
+  def author_label(%Annotation{author: %User{email: email}}) when is_binary(email), do: email
+  def author_label(%Annotation{}), do: nil
+
+  defp from_agent?(%Annotation{origin: origin}), do: is_binary((origin || %{})["agent"])
+
   def get(%Document{id: doc_id}, annotation_id) when is_binary(annotation_id) do
     case Ecto.UUID.cast(annotation_id) do
       {:ok, uuid} ->
@@ -170,11 +201,19 @@ defmodule Alexandria.Annotations do
   defp validate_parent(doc, parent_id) when is_binary(parent_id) do
     case get(doc, parent_id) do
       %Annotation{id: id} -> {:ok, id}
-      nil -> {:error, :invalid_parent}
+      nil -> invalid_parent()
     end
   end
 
-  defp validate_parent(_doc, _), do: {:error, :invalid_parent}
+  defp validate_parent(_doc, _), do: invalid_parent()
+
+  # A changeset, so callers report it like any other invalid field.
+  defp invalid_parent do
+    {:error,
+     %Annotation{}
+     |> Ecto.Changeset.change()
+     |> Ecto.Changeset.add_error(:parent_id, "is not an annotation on this document")}
+  end
 
   def review(%User{} = reviewer, %Document{} = doc, %Annotation{} = annotation, attrs)
       when is_map(attrs) do

@@ -80,6 +80,7 @@ defmodule AlexandriaWeb.API.MCPControllerTest do
                  "alexandria_get_ast",
                  "alexandria_list_annotations",
                  "alexandria_create_annotation",
+                 "alexandria_wait_for_feedback",
                  "alexandria_review_annotation",
                  "alexandria_incorporate_proposals",
                  "alexandria_apply_edit",

@@ -104,6 +104,7 @@ defmodule AlexandriaWeb.DocumentLive do
       doc
       |> Annotations.list(%{})
       |> Enum.reject(&(&1.status == "rejected"))
+      |> then(&Documents.redact_for(socket.assigns[:current_user], &1))
 
     threads = group_threads(all)
     threads_by_node = Enum.group_by(threads, & &1.root.node_id)
@@ -380,7 +381,7 @@ defmodule AlexandriaWeb.DocumentLive do
   @impl true
   def handle_info({:annotations_updated, doc_id}, socket) do
     if socket.assigns[:html_report?] and doc_id == socket.assigns.doc.id do
-      {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc))}
+      {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc, socket.assigns[:current_user]))}
     else
       {:noreply, socket}
     end

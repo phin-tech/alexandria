@@ -27,6 +27,7 @@ defmodule Alexandria.MCPServer do
   component Tools.GetAST, name: "alexandria_get_ast"
   component Tools.ListAnnotations, name: "alexandria_list_annotations"
   component Tools.CreateAnnotation, name: "alexandria_create_annotation"
+  component Tools.WaitForFeedback, name: "alexandria_wait_for_feedback"
   component Tools.ReviewAnnotation, name: "alexandria_review_annotation"
   component Tools.IncorporateProposals, name: "alexandria_incorporate_proposals"
   component Tools.ApplyEdit, name: "alexandria_apply_edit"

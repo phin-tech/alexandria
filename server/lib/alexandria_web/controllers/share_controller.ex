@@ -203,10 +203,10 @@ defmodule AlexandriaWeb.ShareController do
               end
 
             final_html =
-              if mode == :print do
-                inject_print_bar(html_bytes, doc, version)
-              else
-                html_bytes
+              cond do
+                mode == :print -> inject_print_bar(html_bytes, doc, version)
+                token = opts[:token] -> use_shared_assets(html_bytes, doc, version, token)
+                true -> html_bytes
               end
 
             conn
@@ -220,6 +220,15 @@ defmodule AlexandriaWeb.ShareController do
           end
         end
     end
+  end
+
+  # Share-link visitors cannot read a private document's API asset URLs.
+  defp use_shared_assets(html, doc, version, token) do
+    String.replace(
+      html,
+      "/api/v1/documents/#{doc.id}/versions/#{version.version}/assets/",
+      "/s/#{token}/assets/"
+    )
   end
 
   defp inject_print_bar(html, doc, version) do

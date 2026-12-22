@@ -126,8 +126,8 @@ defmodule AlexandriaWeb.AdminUsersLive do
              |> assign(:users, Accounts.list_users())
              |> put_flash(:info, "Deleted #{user.email}.")}
 
-          {:error, _} ->
-            {:noreply, put_flash(socket, :error, "Could not delete user.")}
+          {:error, cs} ->
+            {:noreply, put_flash(socket, :error, "Could not delete user: " <> format_errors(cs))}
         end
     end
   end

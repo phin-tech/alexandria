@@ -140,6 +140,7 @@ defmodule AlexandriaWeb.Router do
     pipe_through :browser
 
     get "/s/:token", ShareController, :show_shared
+    get "/s/:token/assets/*name", API.DocumentController, :shared_asset
     get "/embed/:id", ShareController, :embed
     get "/embed/s/:token", ShareController, :embed_shared
     get "/invites/:token", ShareController, :accept_invite

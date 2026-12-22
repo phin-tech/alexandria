@@ -90,7 +90,7 @@ defmodule AlexandriaWeb.PublishLive do
     attrs = %{
       "xml" => xml,
       "visibility" => "private",
-      "provenance" => %{"source" => "tiptap-editor"}
+      "provenance" => %{"harness" => "tiptap-editor"}
     }
 
     case Publishing.publish_new(user, attrs) do

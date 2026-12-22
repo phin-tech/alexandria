@@ -43,7 +43,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
         else
           ast = load_ast(doc, version)
           pub_id = Documents.public_id(doc)
-          annotations = serialized_annotations(doc)
+          annotations = serialized_annotations(doc, user)
           global_glossary = Glossary.approved_for_document(doc) |> Glossary.to_editor_entries()
 
           user_payload =
@@ -111,11 +111,11 @@ defmodule AlexandriaWeb.DocumentEditLive do
   def handle_info({:annotations_updated, doc_id}, socket) do
     if doc_id == socket.assigns.doc.id do
       if socket.assigns[:html_report?] do
-        {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc))}
+        {:noreply, assign(socket, :report_comments, ReportComponents.list_document_comments(socket.assigns.doc, socket.assigns[:current_user]))}
       else
         {:noreply,
          push_event(socket, "annotations_updated", %{
-           annotations: serialized_annotations(socket.assigns.doc)
+           annotations: serialized_annotations(socket.assigns.doc, socket.assigns[:current_user])
          })}
       end
     else
@@ -400,21 +400,14 @@ defmodule AlexandriaWeb.DocumentEditLive do
     end
   end
 
-  defp serialized_annotations(doc) do
-    doc
-    |> Annotations.list(%{})
+  defp serialized_annotations(doc, viewer) do
+    viewer
+    |> Documents.redact_for(Annotations.list(doc, %{}))
     |> Enum.reject(&(&1.status == "rejected"))
     |> Enum.map(&serialize_annotation/1)
   end
 
   defp serialize_annotation(a) do
-    author_label =
-      case a.author do
-        %{name: name} when is_binary(name) and name != "" -> name
-        %{email: email} when is_binary(email) -> email
-        _ -> nil
-      end
-
     origin_label =
       case a.origin do
         %{"agent" => agent} when is_binary(agent) and agent != "" -> agent
@@ -436,7 +429,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
       title: a.title,
       body: a.body,
       resolution_body: a.resolution_body,
-      author_label: author_label,
+      author_label: Annotations.author_label(a),
       origin_label: origin_label,
       parent_id: a.parent_id,
       created_at: if(a.inserted_at, do: DateTime.to_iso8601(a.inserted_at), else: nil)

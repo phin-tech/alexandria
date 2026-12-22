@@ -60,14 +60,50 @@ defmodule Alexandria.Accounts do
     |> Repo.update()
   end
 
+  @doc """
+  Sets a new password and signs the user out everywhere: browser sessions stop
+  verifying (see `create_session_token/1`), API tokens are revoked, and open
+  collaboration sockets are closed.
+  """
   def reset_user_password(%User{} = user, password) do
-    user
-    |> User.password_changeset(%{password: password})
-    |> Repo.update()
+    result =
+      Repo.transaction(fn ->
+        case user |> User.password_changeset(%{password: password}) |> Repo.update() do
+          {:ok, updated} ->
+            from(t in ApiToken, where: t.user_id == ^user.id and is_nil(t.revoked_at))
+            |> Repo.update_all(set: [revoked_at: DateTime.utc_now()])
+
+            updated
+
+          {:error, changeset} ->
+            Repo.rollback(changeset)
+        end
+      end)
+
+    with {:ok, _} <- result, do: disconnect_sockets(user)
+    result
   end
 
+  @doc """
+  Deletes a user. Fails with a changeset error while they still own documents,
+  because deleting an account must not silently delete published work.
+  """
   def delete_user(%User{} = user) do
-    Repo.delete(user)
+    result =
+      user
+      |> Ecto.Changeset.change()
+      |> Ecto.Changeset.foreign_key_constraint(:documents,
+        name: "documents_owner_id_fkey",
+        message: "still owned by this user; delete them first"
+      )
+      |> Repo.delete()
+
+    with {:ok, _} <- result, do: disconnect_sockets(user)
+    result
+  end
+
+  defp disconnect_sockets(%User{id: user_id}) do
+    AlexandriaWeb.Endpoint.broadcast("collab_socket:#{user_id}", "disconnect", %{})
   end
 
   @doc """
@@ -298,19 +334,31 @@ defmodule Alexandria.Accounts do
   # Browser session tokens (signed via Phoenix.Token)
   # ---------------------------------------------------------------------------
 
-  def create_session_token(%User{id: user_id}) do
-    Phoenix.Token.sign(AlexandriaWeb.Endpoint, @session_salt, user_id)
+  @doc """
+  Signs a session token bound to the user's current password hash, so changing
+  the password invalidates every session issued before it.
+  """
+  def create_session_token(%User{} = user) do
+    Phoenix.Token.sign(AlexandriaWeb.Endpoint, @session_salt, {user.id, password_fingerprint(user)})
   end
+
+  defp password_fingerprint(%User{password_hash: hash}), do: hash_token(hash || "")
 
   def verify_session_token(token) when is_binary(token) do
     case Phoenix.Token.verify(AlexandriaWeb.Endpoint, @session_salt, token,
            max_age: @session_max_age
          ) do
-      {:ok, user_id} ->
-        case get_user(user_id) do
-          %User{} = user -> {:ok, user}
+      {:ok, {user_id, fingerprint}} ->
+        with %User{} = user <- get_user(user_id),
+             true <- Plug.Crypto.secure_compare(fingerprint, password_fingerprint(user)) do
+          {:ok, user}
+        else
           nil -> {:error, :not_found}
+          false -> {:error, :invalid}
         end
+
+      {:ok, _legacy_format} ->
+        {:error, :invalid}
 
       {:error, reason} ->
         {:error, reason}

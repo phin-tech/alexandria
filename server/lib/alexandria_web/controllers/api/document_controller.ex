@@ -60,7 +60,7 @@ defmodule AlexandriaWeb.API.DocumentController do
   def show(conn, %{"id" => id}) do
     case Documents.authorize_role(conn.assigns[:current_user], id, :read) do
       {:ok, doc, role} ->
-        latest = Documents.get_version(doc, "latest")
+        latest = Documents.redact_for(conn.assigns[:current_user], Documents.get_version(doc, "latest"))
 
         json(conn, %{
           document: Presenters.document(doc, role),
@@ -369,7 +369,7 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   def list_versions(conn, %{"id" => id}) do
     with_readable_document(conn, id, fn doc ->
-      versions = Documents.list_versions(doc)
+      versions = Documents.redact_for(conn.assigns[:current_user], Documents.list_versions(doc))
       json(conn, %{versions: Enum.map(versions, &Presenters.version/1)})
     end)
   end
@@ -430,7 +430,7 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   def show_version(conn, %{"id" => id, "version" => ver}) do
     with_readable_version(conn, id, ver, fn _doc, version ->
-      json(conn, %{version: Presenters.version(version)})
+      json(conn, %{version: Presenters.version(Documents.redact_for(conn.assigns[:current_user], version))})
     end)
   end
 
@@ -661,16 +661,10 @@ defmodule AlexandriaWeb.API.DocumentController do
       inline_annotations =
         doc
         |> Annotations.list(%{})
+        |> then(&Documents.redact_for(conn.assigns[:current_user], &1))
         |> Enum.reject(&(&1.status == "rejected" or not is_nil(&1.parent_id)))
         |> Enum.map(fn ann ->
           origin = ann.origin || %{}
-
-          author_label =
-            case ann.author do
-              %{name: n} when is_binary(n) and n != "" -> n
-              %{email: e} when is_binary(e) and e != "" -> e
-              _ -> nil
-            end
 
           %{
             "id" => ann.id,
@@ -681,8 +675,8 @@ defmodule AlexandriaWeb.API.DocumentController do
             "title" => ann.resolution_title || ann.title,
             "body" => ann.resolution_body || ann.body,
             "anchor_quote" => ann.anchor_quote,
-            "author_label" => author_label,
-            "origin_label" => origin["agent"] || origin["harness"],
+            "author_label" => Annotations.author_label(ann),
+            "origin_label" => if(origin["agent"], do: nil, else: origin["harness"]),
             "incorporated_version" => ann.incorporated_version,
             "created_at" => if(ann.inserted_at, do: DateTime.to_iso8601(ann.inserted_at), else: nil)
           }
@@ -726,9 +720,20 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   def manifest(conn, %{"id" => id, "version" => ver}) do
     with_readable_version(conn, id, ver, fn _doc, version ->
-      serve_artifact(conn, version.manifest_key, "application/json; charset=utf-8", [
-        {"x-content-type-options", "nosniff"}
-      ])
+      with {:ok, raw} <- Documents.read_artifact(version.manifest_key),
+           {:ok, manifest} <- Jason.decode(raw) do
+        conn
+        |> put_resp_header("x-content-type-options", "nosniff")
+        |> json(Documents.redact_for(conn.assigns[:current_user], manifest))
+      else
+        {:error, :not_found} ->
+          not_found(conn, "Artifact not found in storage")
+
+        {:error, reason} ->
+          conn
+          |> put_status(:internal_server_error)
+          |> json(%{error: "storage_error", message: inspect(reason)})
+      end
     end)
   end
 
@@ -769,6 +774,22 @@ defmodule AlexandriaWeb.API.DocumentController do
 
   defp find_figure(_, _), do: nil
 
+  @doc """
+  Serves an image of the latest version to someone holding a share link, who has
+  no access to the `/api/v1` asset URLs of a private document.
+  """
+  def shared_asset(conn, %{"token" => token, "name" => name_parts}) do
+    name = Enum.join(name_parts, "/")
+
+    with true <- Validator.safe_asset_path?(name),
+         {:ok, doc, _link} <- Documents.verify_share_token(token),
+         %{} = version <- Documents.get_version(doc, "latest") do
+      send_version_asset(conn, doc, version, name)
+    else
+      _ -> not_found(conn, "Asset not found")
+    end
+  end
+
   def asset(conn, %{"id" => id, "version" => ver, "name" => name_parts}) do
     asset_name = name_parts |> List.wrap() |> Enum.join("/")
 
@@ -778,14 +799,15 @@ defmodule AlexandriaWeb.API.DocumentController do
       |> json(%{error: "invalid_asset_path", message: "Invalid asset path"})
     else
       with_readable_version(conn, id, ver, fn doc, version ->
-        case Documents.get_asset(version, asset_name) do
-          nil ->
-            serve_doc_upload(conn, doc, asset_name)
-
-          asset ->
-            serve_artifact(conn, asset.storage_key, asset.content_type, asset_headers(asset.content_type))
-        end
+        send_version_asset(conn, doc, version, asset_name)
       end)
+    end
+  end
+
+  defp send_version_asset(conn, doc, version, name) do
+    case Documents.get_asset(version, name) do
+      nil -> serve_doc_upload(conn, doc, name)
+      asset -> serve_artifact(conn, asset.storage_key, asset.content_type, asset_headers(asset.content_type))
     end
   end
 

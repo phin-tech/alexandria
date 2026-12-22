@@ -67,7 +67,7 @@ Alexandria exposes **20 tools** plus an **MCP Apps (`ui://`) document preview re
 
 - `alexandria_validate`, `alexandria_publish`, `alexandria_publish_markdown`, `alexandria_publish_html`
 - `alexandria_list_documents`, `alexandria_get_document`, `alexandria_list_versions`, `alexandria_get_source`, `alexandria_get_manifest`, `alexandria_get_ast`
-- `alexandria_list_annotations`, `alexandria_create_annotation`, `alexandria_review_annotation`, `alexandria_incorporate_proposals`
+- `alexandria_list_annotations`, `alexandria_create_annotation`, `alexandria_wait_for_feedback`, `alexandria_review_annotation`, `alexandria_incorporate_proposals`
 - `alexandria_apply_edit`, `alexandria_propose_suggestion`
 - `alexandria_diff_versions`, `alexandria_restore_version`, `alexandria_fork_document`, `alexandria_list_backlinks`
 

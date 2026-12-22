@@ -1,6 +1,6 @@
 defmodule Alexandria.MCPServer.Tools do
   @moduledoc """
-  Shared helpers and all 12 Alexandria MCP tool components for `Alexandria.MCPServer`.
+  Shared helpers and all Alexandria MCP tool components for `Alexandria.MCPServer`.
 
   Every tool returning retrieved document content, source XML, manifests, ASTs,
   annotations, or context wraps its payload in an explicit untrusted-data envelope.
@@ -29,6 +29,11 @@ defmodule Alexandria.MCPServer.Tools do
       "data" => data
     }
   end
+
+  @doc "Marks an annotation as written by an agent, so it is not shown or treated as a person's."
+  def agent_origin(nil), do: %{"agent" => "mcp-agent"}
+  def agent_origin(%{} = origin), do: Map.put_new(origin, "agent", "mcp-agent")
+  def agent_origin(other), do: other
 
   def current_user(frame), do: frame.assigns[:current_user]
   def auth_method(frame), do: frame.assigns[:auth_method]
@@ -62,11 +67,11 @@ defmodule Alexandria.MCPServer.Tools do
     end)
   end
 
-  def read_json_artifact(key, label) do
+  def read_json_artifact(key, label, transform \\ & &1) do
     case Documents.read_artifact(key) do
       {:ok, raw} ->
         case Jason.decode(raw) do
-          {:ok, decoded} -> ok(wrap_untrusted(%{label => decoded}))
+          {:ok, decoded} -> ok(wrap_untrusted(%{label => transform.(decoded)}))
           {:error, reason} -> err(%{"error" => "corrupt_artifact", "message" => inspect(reason)})
         end
 
@@ -440,7 +445,7 @@ defmodule Alexandria.MCPServer.Tools do
 
       resp =
         Tools.with_readable_doc(frame, doc_id, fn doc ->
-          version = Documents.get_version(doc, ver)
+          version = Documents.redact_for(Tools.current_user(frame), Documents.get_version(doc, ver))
           role = Documents.role_for(Tools.current_user(frame), doc)
 
           payload = %{
@@ -475,7 +480,7 @@ defmodule Alexandria.MCPServer.Tools do
 
       resp =
         Tools.with_readable_doc(frame, doc_id, fn doc ->
-          versions = Documents.list_versions(doc)
+          versions = Documents.redact_for(Tools.current_user(frame), Documents.list_versions(doc))
 
           payload = %{
             "document_id" => doc.id,
@@ -579,7 +584,7 @@ defmodule Alexandria.MCPServer.Tools do
 
       resp =
         Tools.with_readable_version(frame, doc_id, ver, fn _doc, version ->
-          Tools.read_json_artifact(version.manifest_key, "manifest")
+          Tools.read_json_artifact(version.manifest_key, "manifest", &Documents.redact_for(Tools.current_user(frame), &1))
         end)
 
       {:reply, resp, frame}
@@ -646,7 +651,7 @@ defmodule Alexandria.MCPServer.Tools do
 
       resp =
         Tools.with_readable_doc(frame, doc_id, fn doc ->
-          annotations = Annotations.list(doc, filters)
+          annotations = Documents.redact_for(Tools.current_user(frame), Annotations.list(doc, filters))
 
           payload = %{
             "document_id" => doc.id,
@@ -679,6 +684,7 @@ defmodule Alexandria.MCPServer.Tools do
       field :title, :string, description: "Optional heading for footnotes or revisions"
       field :anchor_quote, :string, description: "Optional quoted passage from the target node"
       field :version, :integer, description: "Originating version number (defaults to latest)"
+      field :parent_id, :string, description: "Reply in an existing thread: the thread's root annotation UUID"
       field :origin, :map, description: "Optional origin metadata (agent, model, harness, session_ref)"
     end
 
@@ -696,7 +702,8 @@ defmodule Alexandria.MCPServer.Tools do
             "title" => Tools.get_arg(params, :title),
             "anchor_quote" => Tools.get_arg(params, :anchor_quote),
             "version" => Tools.get_arg(params, :version),
-            "origin" => Tools.get_arg(params, :origin)
+            "parent_id" => Tools.get_arg(params, :parent_id),
+            "origin" => Tools.agent_origin(Tools.get_arg(params, :origin))
           }
 
           case Annotations.create(user, doc, attrs) do
@@ -712,6 +719,72 @@ defmodule Alexandria.MCPServer.Tools do
         end)
 
       {:reply, resp, frame}
+    end
+  end
+
+  # ---------------------------------------------------------------------------
+  # alexandria_wait_for_feedback
+  # ---------------------------------------------------------------------------
+  defmodule WaitForFeedback do
+    @moduledoc "Wait for people to comment on a document. Returns every open thread whose latest message is from a person, immediately if there are any, otherwise as soon as one arrives or with status \"timeout\" (call again to keep waiting). Reply with alexandria_create_annotation using parent_id = thread_id; a thread stops being returned once you reply or review it. Requires bearer auth and commenter/editor/author role."
+
+    use Anubis.Server.Component, type: :tool, name: "alexandria_wait_for_feedback"
+
+    alias Alexandria.MCPServer.Tools
+
+    # Anubis runs one request per session at a time and ends any request after 30
+    # seconds, queueing included. Waiting must leave room for a call queued behind it.
+    @max_wait_seconds 15
+    @poll_ms 1_000
+
+    schema do
+      field :document_id, :string, required: true, description: "Document UUID or slug"
+      field :timeout_seconds, :integer, description: "How long to wait, 0 to 15 (default 15). 0 checks once. Other calls in this session queue while it waits."
+    end
+
+    @impl true
+    def execute(params, frame) do
+      wait = Tools.get_arg(params, :timeout_seconds) || @max_wait_seconds
+      deadline = System.monotonic_time(:millisecond) + (wait |> max(0) |> min(@max_wait_seconds)) * 1_000
+
+      resp =
+        Tools.with_bearer_doc_role(frame, Tools.get_arg(params, :document_id), :comment, fn _user, doc, _role ->
+          threads = await_threads(doc, deadline)
+
+          Tools.ok(
+            Tools.wrap_untrusted(%{
+              "document_id" => doc.id,
+              "status" => if(threads == [], do: "timeout", else: "feedback"),
+              "threads" => Enum.map(threads, &present/1)
+            })
+          )
+        end)
+
+      {:reply, resp, frame}
+    end
+
+    defp await_threads(doc, deadline) do
+      remaining = deadline - System.monotonic_time(:millisecond)
+
+      case Annotations.list_awaiting_agent(doc) do
+        [] when remaining > 0 ->
+          Process.sleep(min(@poll_ms, remaining))
+          await_threads(doc, deadline)
+
+        threads ->
+          threads
+      end
+    end
+
+    defp present(%{root: root, messages: messages}) do
+      %{
+        "thread_id" => root.id,
+        "node_id" => root.node_id,
+        "kind" => root.kind,
+        "version_number" => root.version_number,
+        "anchor_quote" => root.anchor_quote,
+        "new_messages" => Enum.map(messages, &Presenters.annotation/1)
+      }
     end
   end
 

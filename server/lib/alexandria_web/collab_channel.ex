@@ -24,15 +24,9 @@ defmodule AlexandriaWeb.CollabChannel do
     with {:ok, doc_id_or_slug} <- extract_doc_ref(rest),
          {:ok, doc, role} <- Documents.authorize_role(socket.assigns[:current_user], doc_id_or_slug, :read),
          {:ok, _pid} <- YDoc.ensure_room(doc) do
-      can_edit = Documents.can_edit?(socket.assigns[:current_user], doc)
-      can_comment = Documents.can_comment?(socket.assigns[:current_user], doc)
-
-      socket =
-        socket
-        |> assign(:doc_id, doc.id)
-        |> assign(:role, role)
-        |> assign(:can_edit, can_edit)
-        |> assign(:can_comment, can_comment)
+      Phoenix.PubSub.subscribe(Alexandria.PubSub, Documents.access_topic(doc.id))
+      socket = socket |> assign(:doc_id, doc.id) |> assign_access(doc, role)
+      %{can_edit: can_edit, can_comment: can_comment} = socket.assigns
 
       {:ok, %{doc_id: doc.id, role: Documents.role_name(role), can_edit: can_edit, can_comment: can_comment}, socket}
     else
@@ -86,6 +80,15 @@ defmodule AlexandriaWeb.CollabChannel do
     {:reply, {:error, %{reason: "invalid_message"}}, socket}
   end
 
+  # Collaborators or visibility changed: re-evaluate the role this channel holds.
+  @impl true
+  def handle_info(:document_access_changed, socket) do
+    case Documents.authorize_role(socket.assigns[:current_user], socket.assigns.doc_id, :read) do
+      {:ok, doc, role} -> {:noreply, assign_access(socket, doc, role)}
+      {:error, _} -> {:stop, {:shutdown, :access_revoked}, socket}
+    end
+  end
+
   @impl true
   def terminate(_reason, socket) do
     if doc_id = socket.assigns[:doc_id] do
@@ -98,6 +101,15 @@ defmodule AlexandriaWeb.CollabChannel do
   # ---------------------------------------------------------------------------
   # Private helpers
   # ---------------------------------------------------------------------------
+
+  defp assign_access(socket, doc, role) do
+    user = socket.assigns[:current_user]
+
+    socket
+    |> assign(:role, role)
+    |> assign(:can_edit, Documents.can_edit?(user, doc))
+    |> assign(:can_comment, Documents.can_comment?(user, doc))
+  end
 
   defp handle_yjs_frame(bin, socket) do
     case Yex.Sync.message_decode(bin) do

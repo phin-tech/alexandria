@@ -18,13 +18,11 @@ defmodule AlexandriaWeb.API.DraftController do
           })
         else
           attrs = %{
-            "xml" => xml,
             "provenance" => Map.get(params, "provenance"),
-            "context" => Map.get(params, "context"),
-            "assets" => Map.get(params, "assets") || []
+            "context" => Map.get(params, "context")
           }
 
-          case Publishing.publish_version(conn.assigns[:current_user], doc, attrs) do
+          case Publishing.publish_draft(conn.assigns[:current_user], doc, xml, attrs) do
             {:ok, %{document: updated_doc, version: version, manifest: manifest}} ->
               conn
               |> put_status(:created)
@@ -46,6 +44,11 @@ defmodule AlexandriaWeb.API.DraftController do
 
             {:error, :forbidden} ->
               conn |> put_status(:forbidden) |> json(%{error: "forbidden"})
+
+            {:error, :version_conflict} ->
+              conn
+              |> put_status(:conflict)
+              |> json(%{error: "version_conflict", message: "Another version was published concurrently; retry"})
 
             {:error, reason} ->
               conn |> put_status(:unprocessable_entity) |> json(%{error: inspect(reason)})

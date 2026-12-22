@@ -54,6 +54,16 @@ defmodule Alexandria.Storage.LocalAdapter do
     end
   end
 
+  @impl true
+  def delete_prefix(prefix) when is_binary(prefix) do
+    with {:ok, path} <- resolve_path(prefix) do
+      case File.rm_rf(path) do
+        {:ok, _} -> :ok
+        {:error, reason, _file} -> {:error, reason}
+      end
+    end
+  end
+
   @doc """
   Validates a storage key and resolves it inside the configured storage root.
   Rejects absolute paths, null bytes, backslashes, and `..` path traversal.

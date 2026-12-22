@@ -124,7 +124,8 @@ All tools returning document content, source XML/Markdown, manifests, ASTs, or a
 
 ### Comments & Proposals
 - `alexandria_list_annotations` — read comments and proposals anchored to document nodes
-- `alexandria_create_annotation` — create a `comment`, `definition`, `footnote`, or `revision`
+- `alexandria_create_annotation` — create a `comment`, `definition`, `footnote`, or `revision`; pass `parent_id` to reply in a thread
+- `alexandria_wait_for_feedback` — wait up to 15 seconds for people's comments; returns open threads an agent has not answered yet
 - `alexandria_review_annotation` — accept, revise, reject, or reopen proposals (`author`/`editor`)
 - `alexandria_incorporate_proposals` — incorporate accepted/revised proposals into version `N+1` (XML docs)
 

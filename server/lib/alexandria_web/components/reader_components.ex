@@ -11,6 +11,7 @@ defmodule AlexandriaWeb.ReaderComponents do
 
   use Phoenix.Component
 
+  alias Alexandria.Annotations
   alias Alexandria.Documents.Annotation
 
   # ---------------------------------------------------------------------------
@@ -589,7 +590,6 @@ defmodule AlexandriaWeb.ReaderComponents do
         <span class={"r-ann-kind r-ann-kind-#{@root.kind}"}><%= @root.kind %></span>
         <span class={"r-ann-status r-ann-status-#{@root.status}"}><%= @root.status %></span>
         <span :if={@root.incorporated_version} class="r-ann-inc">in v<%= @root.incorporated_version %></span>
-        <span :if={@root.origin && @root.origin["agent"]} class="r-ann-origin"><%= @root.origin["agent"] %></span>
       </div>
 
       <blockquote :if={@root.anchor_quote} class="r-thread-quote"><%= @root.anchor_quote %></blockquote>
@@ -604,14 +604,13 @@ defmodule AlexandriaWeb.ReaderComponents do
         <strong>Review:</strong> <%= @root.reviewer_note %>
       </div>
       <div class="r-thread-author">
-        <%= party_label(@root.author) %>
+        <%= Annotations.author_label(@root) || "Unknown" %>
       </div>
 
       <div :if={@replies != []} class="r-replies">
         <div :for={rep <- @replies} class="r-reply">
           <div class="r-reply-head">
-            <span class="r-reply-author"><%= party_label(rep.author) %></span>
-            <span :if={rep.origin && rep.origin["agent"]} class="r-ann-origin"><%= rep.origin["agent"] %></span>
+            <span class="r-reply-author"><%= Annotations.author_label(rep) || "Unknown" %></span>
             <button
               :if={@can_edit or (@current_user && rep.author_id == @current_user.id)}
               type="button"
@@ -659,10 +658,6 @@ defmodule AlexandriaWeb.ReaderComponents do
     </div>
     """
   end
-
-  defp party_label(%{name: n}) when is_binary(n) and n != "", do: n
-  defp party_label(%{email: e}) when is_binary(e) and e != "", do: e
-  defp party_label(_), do: "Unknown"
 
   # ---------------------------------------------------------------------------
   # Block Renderers

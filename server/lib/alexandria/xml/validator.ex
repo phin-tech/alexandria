@@ -21,7 +21,7 @@ defmodule Alexandria.XML.Validator do
   Record.defrecordp(:xmlAttribute, Record.extract(:xmlAttribute, from_lib: "xmerl/include/xmerl.hrl"))
   Record.defrecordp(:xmlText, Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl"))
 
-  alias Alexandria.XML.Normalizer
+  alias Alexandria.XML.{NameGuard, Normalizer}
 
   @max_bytes 5 * 1024 * 1024
   @max_depth 32
@@ -41,6 +41,20 @@ defmodule Alexandria.XML.Validator do
   @align_values ~w(left center right)
   @boolean_values ~w(true false 1 0)
 
+  # Every element and attribute name in spec/schema/document-v1.xsd. Placement is
+  # checked later; this set only bounds which names xmerl may turn into atoms.
+  @schema_elements MapSet.new(~w(
+    attribution author authors callout caption cell chart cite code column columns
+    comparison created definition diagram document em figure heading inline-code
+    inline-math item link list math meaning meta note paragraph plain point quote
+    reference references row section series status strong subtitle summary table tag
+    technical term title updated url year
+  ))
+  @schema_attributes MapSet.new(~w(
+    align alt caption display filename format href id kind label lang language name
+    ordered ref src title type unit value version
+  ))
+
   @type validation_error :: %{
           code: String.t(),
           message: String.t(),
@@ -59,7 +73,8 @@ defmodule Alexandria.XML.Validator do
           | {:error, [validation_error()]}
   def validate(xml) when is_binary(xml) do
     with :ok <- pre_scan_security(xml),
-         {:ok, root} <- parse_xml(xml),
+         {:ok, guarded} <- guard_names(xml),
+         {:ok, root} <- parse_xml(guarded),
          [] <- validate_document(root) do
       {ast, node_count, summary_text} = Normalizer.normalize(root)
       sha = :crypto.hash(:sha256, xml) |> Base.encode16(case: :lower)
@@ -339,6 +354,22 @@ defmodule Alexandria.XML.Validator do
   defp count_newlines(<<>>, acc), do: acc
   defp count_newlines(<<"\n", rest::binary>>, acc), do: count_newlines(rest, acc + 1)
   defp count_newlines(<<_, rest::binary>>, acc), do: count_newlines(rest, acc)
+
+  defp guard_names(xml) do
+    case NameGuard.reject_unknown(xml, @schema_elements, @schema_attributes) do
+      {:ok, guarded} ->
+        {:ok, guarded}
+
+      {:error, {:element, name, line}} ->
+        {:error, [err("unexpected_element", "Unknown element <#{String.slice(name, 0, 80)}>", "/", line)]}
+
+      {:error, {:attribute, name, line}} ->
+        {:error, [err("unknown_attribute", ~s(Unknown attribute "#{String.slice(name, 0, 80)}"), "/", line)]}
+
+      {:error, {:malformed, line}} ->
+        {:error, [err("malformed_xml", "Malformed XML markup", "/", line)]}
+    end
+  end
 
   # ---------------------------------------------------------------------------
   # Phase 2: Safe :xmerl parsing

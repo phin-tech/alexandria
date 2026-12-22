@@ -30,4 +30,7 @@ defmodule Alexandria.Storage.S3Adapter do
 
   @impl true
   def delete(_key), do: {:error, :not_configured}
+
+  @impl true
+  def delete_prefix(_prefix), do: {:error, :not_configured}
 end

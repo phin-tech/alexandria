@@ -5,10 +5,11 @@ defmodule Alexandria.Documents do
   """
 
   import Ecto.Query
+  require Logger
 
   alias Alexandria.Accounts
   alias Alexandria.Accounts.User
-  alias Alexandria.Documents.{Document, DocumentAsset, DocumentCollaborator, DocumentVersion, Invite, ShareLink}
+  alias Alexandria.Documents.{Annotation, Document, DocumentAsset, DocumentCollaborator, DocumentVersion, Invite, ShareLink}
   alias Alexandria.Repo
   alias Alexandria.Storage
 
@@ -150,6 +151,20 @@ defmodule Alexandria.Documents do
   The document owner cannot be added or downgraded as a collaborator row.
   """
   def upsert_collaborator(%User{} = actor, %Document{} = doc, attrs) when is_map(attrs) do
+    actor |> do_upsert_collaborator(doc, attrs) |> notify_access_changed(doc)
+  end
+
+  @doc "PubSub topic that announces changes to who may read or edit a document."
+  def access_topic(doc_id), do: "document_access:#{doc_id}"
+
+  defp notify_access_changed({:ok, _} = ok, %Document{id: doc_id}) do
+    Phoenix.PubSub.broadcast(Alexandria.PubSub, access_topic(doc_id), :document_access_changed)
+    ok
+  end
+
+  defp notify_access_changed(error, _doc), do: error
+
+  defp do_upsert_collaborator(actor, doc, attrs) do
     if not can_manage?(actor, doc) do
       {:error, :forbidden}
     else
@@ -202,7 +217,7 @@ defmodule Alexandria.Documents do
   @doc """
   Removes a collaborator from `doc` by `user_id`. The document owner cannot be removed.
   """
-  def remove_collaborator(%Document{id: doc_id, owner_id: owner_id}, user_id)
+  def remove_collaborator(%Document{id: doc_id, owner_id: owner_id} = doc, user_id)
       when is_binary(user_id) do
     case Ecto.UUID.cast(user_id) do
       :error ->
@@ -214,7 +229,7 @@ defmodule Alexandria.Documents do
         else
           case Repo.get_by(DocumentCollaborator, document_id: doc_id, user_id: uuid) do
             nil -> {:error, :not_found}
-            collab -> Repo.delete(collab)
+            collab -> collab |> Repo.delete() |> notify_access_changed(doc)
           end
         end
     end
@@ -766,6 +781,23 @@ defmodule Alexandria.Documents do
 
   def get_asset(_, _), do: nil
 
+  @doc """
+  Removes other people's email addresses from versions, annotations, and
+  manifests before they are shown to an anonymous viewer.
+  """
+  def redact_for(%User{}, data), do: data
+  def redact_for(nil, list) when is_list(list), do: Enum.map(list, &redact_for(nil, &1))
+  def redact_for(nil, %DocumentVersion{} = v), do: %{v | created_by: nil}
+
+  def redact_for(nil, %Annotation{} = a),
+    do: %{a | author: without_email(a.author), reviewer: without_email(a.reviewer)}
+
+  def redact_for(nil, %{"created_by" => _} = manifest), do: %{manifest | "created_by" => nil}
+  def redact_for(nil, other), do: other
+
+  defp without_email(%User{} = user), do: %{user | email: nil}
+  defp without_email(other), do: other
+
   def read_artifact(storage_key) when is_binary(storage_key) do
     Storage.get(storage_key)
   end
@@ -774,6 +806,7 @@ defmodule Alexandria.Documents do
     doc
     |> Document.visibility_changeset(%{visibility: visibility})
     |> Repo.update()
+    |> notify_access_changed(doc)
   end
 
   def update_review_mode(%Document{} = doc, review_mode) do
@@ -799,7 +832,14 @@ defmodule Alexandria.Documents do
       end
 
       # Delete DB row (cascades versions, assets, collaborators, annotations, drafts, ydoc updates)
-      Repo.delete(doc)
+      with {:ok, _} = ok <- Repo.delete(doc) do
+        case Storage.delete_prefix("documents/#{doc.id}") do
+          :ok -> :ok
+          {:error, reason} -> Logger.warning("Files of deleted document #{doc.id} remain: #{inspect(reason)}")
+        end
+
+        ok
+      end
     end
   end
 

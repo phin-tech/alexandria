@@ -296,9 +296,9 @@ defmodule AlexandriaWeb.ReportComponents do
     """
   end
 
-  def list_document_comments(doc) do
-    doc
-    |> Annotations.list(%{})
+  def list_document_comments(doc, viewer) do
+    viewer
+    |> Alexandria.Documents.redact_for(Annotations.list(doc, %{}))
     |> Enum.reject(&(&1.status == "rejected"))
   end
 
@@ -319,7 +319,7 @@ defmodule AlexandriaWeb.ReportComponents do
     |> assign(:role_name, Alexandria.Documents.role_name(role))
     |> assign(:can_comment, role in [:author, :editor, :commenter])
     |> assign(:sandbox_url, Alexandria.Sandbox.report_url(doc.id, version.version))
-    |> assign(:report_comments, list_document_comments(doc))
+    |> assign(:report_comments, list_document_comments(doc, socket.assigns[:current_user]))
     |> assign(:comments_open, true)
     |> assign(:report_replying_id, nil)
   end
@@ -356,7 +356,7 @@ defmodule AlexandriaWeb.ReportComponents do
     case Annotations.create(user, doc, attrs) do
       {:ok, _ann} ->
         broadcast(socket)
-        {:noreply, assign(socket, :report_comments, list_document_comments(doc))}
+        {:noreply, assign(socket, :report_comments, list_document_comments(doc, socket.assigns[:current_user]))}
 
       {:error, :forbidden} ->
         {:noreply, Phoenix.LiveView.put_flash(socket, :error, "Not authorized to comment.")}
@@ -384,7 +384,7 @@ defmodule AlexandriaWeb.ReportComponents do
         {:noreply,
          socket
          |> assign(:report_replying_id, nil)
-         |> assign(:report_comments, list_document_comments(doc))}
+         |> assign(:report_comments, list_document_comments(doc, socket.assigns[:current_user]))}
 
       {:error, :forbidden} ->
         {:noreply, Phoenix.LiveView.put_flash(socket, :error, "Not authorized to reply.")}
@@ -401,7 +401,7 @@ defmodule AlexandriaWeb.ReportComponents do
     with %{} = ann <- Annotations.get(doc, id),
          {:ok, _updated} <- Annotations.review(user, doc, ann, %{"status" => status}) do
       broadcast(socket)
-      {:noreply, assign(socket, :report_comments, list_document_comments(doc))}
+      {:noreply, assign(socket, :report_comments, list_document_comments(doc, socket.assigns[:current_user]))}
     else
       {:error, :forbidden} ->
         {:noreply, Phoenix.LiveView.put_flash(socket, :error, "Only authors and editors can resolve comments.")}
@@ -418,7 +418,7 @@ defmodule AlexandriaWeb.ReportComponents do
     with %{} = ann <- Annotations.get(doc, id),
          {:ok, _} <- Annotations.delete(user, doc, ann) do
       broadcast(socket)
-      {:noreply, assign(socket, :report_comments, list_document_comments(doc))}
+      {:noreply, assign(socket, :report_comments, list_document_comments(doc, socket.assigns[:current_user]))}
     else
       {:error, :forbidden} ->
         {:noreply, Phoenix.LiveView.put_flash(socket, :error, "Not authorized to delete this comment.")}
@@ -449,14 +449,7 @@ defmodule AlexandriaWeb.ReportComponents do
     {Enum.reverse(roots), by_parent}
   end
 
-  defp author_label(a) do
-    cond do
-      match?(%{name: n} when is_binary(n) and n != "", a.author) -> a.author.name
-      match?(%{email: e} when is_binary(e) and e != "", a.author) -> a.author.email
-      is_binary(get_in(a.origin || %{}, ["agent"])) -> a.origin["agent"]
-      true -> "Reviewer"
-    end
-  end
+  defp author_label(a), do: Annotations.author_label(a) || "Reviewer"
 
   defp can_delete?(nil, _role_name, _ann), do: false
 

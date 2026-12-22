@@ -125,6 +125,7 @@ defmodule AlexandriaWeb.McpGuideLive do
           <ul>
             <li><code>alexandria_list_annotations</code> — read comments &amp; proposals</li>
             <li><code>alexandria_create_annotation</code> — add comment/definition/footnote/revision</li>
+            <li><code>alexandria_wait_for_feedback</code> — wait for people's comments to answer</li>
             <li><code>alexandria_review_annotation</code> — accept, revise, or reject proposals</li>
             <li><code>alexandria_incorporate_proposals</code> — bake accepted proposals into vN+1</li>
           </ul>

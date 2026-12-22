@@ -122,7 +122,27 @@ defmodule Alexandria.Markdown do
     Enum.join(parts, "\n\n") <> "\n"
   end
 
+  @doc """
+  Renders an AST as Markdown source that parses back to the same metadata.
+  Unlike `from_ast/1`, the subtitle and summary go in the frontmatter, so
+  publishing the result does not turn them into body paragraphs.
+  """
+  @spec to_source(map()) :: String.t()
+  def to_source(ast) when is_map(ast) do
+    summary =
+      case ast["summary"] do
+        list when is_list(list) and list != [] -> inlines_to_md(list)
+        other -> other
+      end
+
+    ast
+    |> Map.merge(%{"subtitle" => nil, "summary" => nil})
+    |> Map.put("frontmatter_only", %{"subtitle" => ast["subtitle"], "summary" => summary})
+    |> from_ast()
+  end
+
   defp build_frontmatter(ast, meta) do
+    extra = ast["frontmatter_only"] || %{}
     authors = List.wrap(meta["authors"]) |> Enum.reject(&is_nil/1)
     tags = List.wrap(meta["tags"]) |> Enum.reject(&is_nil/1)
     status = blank_to_nil(meta["status"])
@@ -132,6 +152,8 @@ defmodule Alexandria.Markdown do
 
     lines =
       []
+      |> maybe_fm_scalar("subtitle", blank_to_nil(extra["subtitle"]))
+      |> maybe_fm_scalar("summary", blank_to_nil(extra["summary"]))
       |> maybe_fm_scalar("lang", if(lang && lang != "en", do: lang))
       |> maybe_fm_list("authors", authors)
       |> maybe_fm_list("tags", tags)
@@ -378,7 +400,7 @@ defmodule Alexandria.Markdown do
   defp references_to_md(refs) do
     lines =
       Enum.map(refs, fn ref ->
-        id = ref["id"] || "ref"
+        id = footnote_label(ref["id"] || "ref")
         title = blank_to_nil(ref["title"]) || id
         authors = blank_to_nil(ref["authors"])
         year = blank_to_nil(ref["year"])
@@ -388,12 +410,24 @@ defmodule Alexandria.Markdown do
         title_part = if url, do: "[#{title}](#{url})", else: title
         meta = [authors, year] |> Enum.reject(&is_nil/1) |> Enum.join(", ")
         head = if meta != "", do: "#{title_part} (#{meta})", else: title_part
-        full = if note, do: "#{head} — #{note}", else: head
+
+        full =
+          cond do
+            is_nil(note) -> head
+            # The title the parser invents for a plain footnote; the note is all the author wrote.
+            head == "Footnote #{id}" -> note
+            true -> "#{head} — #{note}"
+          end
+
         "[^#{id}]: #{full}"
       end)
 
     [Enum.join(lines, "\n")]
   end
+
+  # The parser prefixes footnote ids with "fn-"; drop it so ids survive a round trip.
+  defp footnote_label("fn-" <> label) when label != "", do: label
+  defp footnote_label(id), do: id
 
   defp inlines_to_md(nodes) when is_list(nodes) do
     Enum.map_join(nodes, "", &inline_to_md/1)
@@ -433,7 +467,7 @@ defmodule Alexandria.Markdown do
     end
   end
 
-  defp inline_to_md(%{"type" => "cite", "ref" => ref}), do: "[^#{ref}]"
+  defp inline_to_md(%{"type" => "cite", "ref" => ref}), do: "[^#{footnote_label(ref)}]"
   defp inline_to_md(%{"type" => "term", "text" => text}), do: text || ""
   defp inline_to_md(_), do: ""
 

@@ -65,7 +65,8 @@ defmodule AlexandriaWeb.DocumentEditLive do
             globalGlossary: global_glossary,
             useGlobalGlossary: doc.use_global_glossary != false,
             backUrl: ~p"/",
-            manageUrl: ~p"/documents/#{pub_id}/manage"
+            manageUrl: ~p"/documents/#{pub_id}/manage",
+            draft: draft_payload(doc)
           }
 
           {:ok,
@@ -136,10 +137,25 @@ defmodule AlexandriaWeb.DocumentEditLive do
   end
 
   @impl true
-  def handle_info({:draft_published, _doc_id, _new_ver}, socket) do
-    doc = Documents.get_document(socket.assigns.doc.id)
-    {:noreply, assign(socket, :doc, doc)}
+  def handle_info({:version_published, _doc_id}, %{assigns: %{html_report?: false}} = socket) do
+    case Documents.get_document(socket.assigns.doc.id) do
+      nil ->
+        {:noreply, socket}
+
+      doc ->
+        draft = draft_payload(doc)
+        # Comments keep pointing at the version whose content is on screen.
+        version = if draft.stale, do: socket.assigns.version, else: Documents.get_version(doc, "latest")
+
+        {:noreply,
+         socket
+         |> assign(doc: doc, version: version)
+         |> push_event("version_published", %{version: doc.latest_version, draft: draft})}
+    end
   end
+
+  @impl true
+  def handle_info({:draft_reset, _doc_id}, socket), do: {:noreply, push_event(socket, "draft_reset", %{})}
 
   @impl true
   def handle_info(_msg, socket), do: {:noreply, socket}
@@ -290,6 +306,21 @@ defmodule AlexandriaWeb.DocumentEditLive do
   end
 
   @impl true
+  def handle_event("editor_reset_draft", %{"revision" => revision}, socket) when is_integer(revision) do
+    doc = Documents.get_document(socket.assigns.doc.id)
+
+    if doc && Documents.can_edit?(socket.assigns[:current_user], doc) do
+      case YDoc.reset_draft(doc, revision) do
+        # Every open page, this one included, is told to reload.
+        :ok -> {:reply, %{ok: true}, socket}
+        {:error, :stale_draft} -> {:reply, %{ok: true}, push_event(socket, "draft_reset", %{})}
+      end
+    else
+      {:reply, %{ok: false, error: "Only editors can discard the draft."}, socket}
+    end
+  end
+
+  @impl true
   def handle_event("editor_promote_global", %{"id" => id}, socket) do
     user = socket.assigns[:current_user]
     doc = socket.assigns.doc
@@ -307,6 +338,9 @@ defmodule AlexandriaWeb.DocumentEditLive do
             case Glossary.promote_annotation(user, doc, ann) do
               {:ok, term} ->
                 {:reply, %{ok: true, term: Glossary.serialize_term(term)}, socket}
+
+              {:error, :forbidden} ->
+                {:reply, %{ok: false, error: "This term is already approved. Only an admin or an editor of its source document can change it."}, socket}
 
               {:error, :not_a_definition} ->
                 {:reply, %{ok: false, error: "Only definition annotations can be promoted."}, socket}
@@ -397,6 +431,21 @@ defmodule AlexandriaWeb.DocumentEditLive do
       ast
     else
       _ -> load_ast(doc, nil)
+    end
+  end
+
+  # `base_ast` lets the editor tell whether an outdated draft has edits of its own.
+  defp draft_payload(doc) do
+    case YDoc.draft_status(doc) do
+      {:ok, %{stale?: true} = draft} ->
+        base = Documents.get_version(doc, draft.base_version)
+        %{revision: draft.revision, stale: true, base_ast: base && load_ast(doc, base)}
+
+      {:ok, draft} ->
+        %{revision: draft.revision, stale: false}
+
+      {:error, _} ->
+        %{revision: 0, stale: false}
     end
   end
 

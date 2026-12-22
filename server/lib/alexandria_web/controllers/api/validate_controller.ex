@@ -3,6 +3,8 @@ defmodule AlexandriaWeb.API.ValidateController do
 
   alias Alexandria.Publishing
 
+  plug AlexandriaWeb.Plugs.RateLimit, :validate when action == :create
+
   @max_xml_body 6 * 1024 * 1024
 
   def create(conn, %{"xml" => xml}) when is_binary(xml) do

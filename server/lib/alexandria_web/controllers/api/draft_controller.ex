@@ -22,7 +22,7 @@ defmodule AlexandriaWeb.API.DraftController do
             "context" => Map.get(params, "context")
           }
 
-          case Publishing.publish_draft(conn.assigns[:current_user], doc, xml, attrs) do
+          case Publishing.publish_draft(conn.assigns[:current_user], doc, xml, attrs, overwrite: params["overwrite"] == true) do
             {:ok, %{document: updated_doc, version: version, manifest: manifest}} ->
               conn
               |> put_status(:created)
@@ -44,6 +44,15 @@ defmodule AlexandriaWeb.API.DraftController do
 
             {:error, :forbidden} ->
               conn |> put_status(:forbidden) |> json(%{error: "forbidden"})
+
+            {:error, :stale_draft} ->
+              conn
+              |> put_status(:conflict)
+              |> json(%{
+                error: "stale_draft",
+                message:
+                  "Version #{doc.latest_version} was published outside this draft. Reload the page to choose which one to keep."
+              })
 
             {:error, :version_conflict} ->
               conn

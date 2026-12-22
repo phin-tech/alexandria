@@ -42,7 +42,8 @@ defmodule Alexandria.MixProject do
       {:y_ex, "~> 0.15.0"},
       {:mdex, "~> 0.15"},
       {:yaml_elixir, "~> 2.13"},
-      {:req_llm, "~> 1.33"}
+      {:req_llm, "~> 1.33"},
+      {:hammer, "~> 7.6"}
     ]
   end
 

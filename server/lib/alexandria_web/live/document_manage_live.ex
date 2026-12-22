@@ -172,7 +172,7 @@ defmodule AlexandriaWeb.DocumentManageLive do
          socket
          |> assign(:pending_invites, Documents.list_invites(doc))
          |> assign(:new_invite_url, invite_url)
-         |> put_flash(:info, "No account found yet — created a 30-day invite link for #{email}.")}
+         |> put_flash(:info, "Created a 30-day invite link for #{email}. Send it to them to give them access.")}
 
       {:error, :cannot_modify_owner} ->
         {:noreply, put_flash(socket, :error, "The document owner is always author.")}

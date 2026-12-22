@@ -530,15 +530,18 @@ defmodule Alexandria.Documents do
       email = (attrs["email"] || attrs[:email] || "") |> to_string() |> String.trim() |> String.downcase()
       role = (attrs["role"] || attrs[:role] || "commenter") |> to_string() |> String.trim() |> String.downcase()
 
-      case Accounts.get_user_by_email(email) do
-        %User{} ->
-          # User already exists — upsert collaborator directly!
+      existing = Accounts.get_user_by_email(email)
+
+      # An existing account gets access right away, unless it may have been
+      # registered by someone other than the owner of the address.
+      cond do
+        existing && Accounts.email_trusted?(existing) ->
           case upsert_collaborator(actor, doc, %{"email" => email, "role" => role}) do
             {:ok, collab} -> {:ok, :collaborator, collab}
             err -> err
           end
 
-        nil ->
+        true ->
           raw_token = "axiv_" <> Base.url_encode64(:crypto.strong_rand_bytes(24), padding: false)
           now = DateTime.utc_now()
           expires_at = DateTime.add(now, 30 * 86_400, :second)
@@ -625,7 +628,18 @@ defmodule Alexandria.Documents do
 
   def redeem_invite_token(_, _), do: {:error, :not_found}
 
-  def redeem_invites_for_user(%User{id: uid, email: email}) when is_binary(email) do
+  @doc """
+  Accepts what is waiting for a user who just signed in: the invite link they
+  opened beforehand, and every invite sent to their address if it is known to be
+  theirs. Otherwise they need the link from the invite itself.
+  """
+  def redeem_pending_invites(%User{} = user, invite_token) do
+    if Accounts.email_trusted?(user), do: redeem_invites_for_user(user)
+    redeem_invite_token(user, invite_token)
+    :ok
+  end
+
+  defp redeem_invites_for_user(%User{id: uid, email: email}) when is_binary(email) do
     norm = String.downcase(String.trim(email))
     now = DateTime.utc_now()
 
@@ -655,7 +669,7 @@ defmodule Alexandria.Documents do
     length(pending)
   end
 
-  def redeem_invites_for_user(_), do: 0
+  defp redeem_invites_for_user(_), do: 0
 
   # ---------------------------------------------------------------------------
   # Cross-Document Backlinks & Source Helpers

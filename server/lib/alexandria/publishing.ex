@@ -16,6 +16,7 @@ defmodule Alexandria.Publishing do
   alias Alexandria.Repo
   alias Alexandria.Storage
   alias Alexandria.XML.{Incorporator, SvgSanitizer, Validator}
+  alias Alexandria.YDoc
 
   @max_asset_bytes 10 * 1024 * 1024
   @max_html_bytes 25 * 1024 * 1024
@@ -272,6 +273,18 @@ defmodule Alexandria.Publishing do
   Publishes a new immutable version of an existing document.
   """
   def publish_version(%User{} = user, %Document{} = doc, attrs) when is_map(attrs) do
+    user |> create_version(doc, attrs) |> announce()
+  end
+
+  # Tells open pages about a new version, so editors can compare their draft.
+  defp announce({:ok, %{document: doc}} = result) do
+    Phoenix.PubSub.broadcast(Alexandria.PubSub, YDoc.topic(doc), {:version_published, doc.id})
+    result
+  end
+
+  defp announce(error), do: error
+
+  defp create_version(user, doc, attrs) do
     if not Documents.can_edit?(user, doc) do
       {:error, :forbidden}
     else
@@ -348,7 +361,7 @@ defmodule Alexandria.Publishing do
 
                   applied_ids = Enum.map(applied, & &1.proposal_id)
 
-                  case do_publish_version(user, doc, attrs, applied_ids) do
+                  case user |> do_publish_version(doc, attrs, applied_ids) |> announce() do
                     {:ok, result} ->
                       {:ok, Map.put(result, :incorporated, applied)}
 
@@ -366,12 +379,23 @@ defmodule Alexandria.Publishing do
   Publishes the collaborative editor's draft, which is always submitted as
   semantic XML, as a new version in the document's own format. Assets of the
   current version are carried over because the editor does not resend them.
+
+  Returns `{:error, :stale_draft}` if a version the draft does not contain was
+  published in the meantime, unless `opts[:overwrite]` is true.
   """
-  def publish_draft(%User{} = user, %Document{} = doc, xml, attrs \\ %{}) do
+  def publish_draft(%User{} = user, %Document{} = doc, xml, attrs \\ %{}, opts \\ []) do
     with true <- Documents.can_edit?(user, doc) || {:error, :forbidden},
+         {:ok, draft} <- YDoc.draft_status(doc),
+         true <- not draft.stale? or opts[:overwrite] == true or {:error, :stale_draft},
          {:ok, assets} <- latest_assets(doc),
          {:ok, source} <- draft_source(doc.kind, xml) do
-      publish_version(user, doc, attrs |> Map.merge(source) |> Map.put("assets", assets))
+      result = create_version(user, doc, attrs |> Map.merge(source) |> Map.put("assets", assets))
+
+      with {:ok, %{version: version}} <- result do
+        YDoc.mark_published(doc, version.version)
+      end
+
+      announce(result)
     end
   end
 

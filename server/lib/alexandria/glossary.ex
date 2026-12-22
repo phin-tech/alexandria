@@ -2,7 +2,10 @@ defmodule Alexandria.Glossary do
   @moduledoc """
   Shared global glossary definitions.
 
-  - Anyone signed in may add, edit, promote, approve, or remove global terms.
+  - Anyone signed in may propose a term.
+  - Approving a term, or changing or removing an approved one, takes an admin or
+    an editor of the document it came from (while that document is not in review
+    mode). People can still edit or withdraw their own proposals.
   - Approved global terms are merged dynamically into live reader HTML
     (`?reader=1`) and the collaborative editor across all documents where
     `use_global_glossary` is `true` (default).
@@ -15,6 +18,7 @@ defmodule Alexandria.Glossary do
   import Ecto.Query
 
   alias Alexandria.Accounts.User
+  alias Alexandria.Documents
   alias Alexandria.Documents.{Annotation, Document}
   alias Alexandria.Glossary.Term
   alias Alexandria.Repo
@@ -72,33 +76,34 @@ defmodule Alexandria.Glossary do
 
   @doc """
   Creates or updates a global glossary term (case-insensitive on `term`).
-  Defaults to `status: "approved"` for human callers; pass `"status" => "proposed"`
-  for agent suggestions that should wait for one-click approval at `/glossary`.
+
+  The term is approved right away if `user` may approve terms from the source
+  document, otherwise it waits at `/glossary` as `"proposed"`. Pass
+  `"status" => "proposed"` to always wait. Returns `{:error, :forbidden}` when
+  this would overwrite an approved term `user` may not change.
   """
   def upsert_term(%User{} = user, attrs) when is_map(attrs) do
     raw_term = (Map.get(attrs, "term") || Map.get(attrs, :term) || "") |> to_string() |> String.trim()
     raw_def = (Map.get(attrs, "definition") || Map.get(attrs, :definition) || "") |> to_string() |> String.trim()
     raw_status = (Map.get(attrs, "status") || Map.get(attrs, :status) || "approved") |> to_string()
-    source_doc_id = Map.get(attrs, "source_document_id") || Map.get(attrs, :source_document_id)
+    source_doc = readable_document(user, Map.get(attrs, "source_document_id") || Map.get(attrs, :source_document_id))
+    source_doc_id = source_doc && source_doc.id
+    status = if raw_status == "approved" and not can_approve?(user, source_doc), do: "proposed", else: raw_status
 
     case get_by_term(raw_term) do
-      %Term{} = existing ->
-        # Preserve approved status if already approved and an agent proposes again
-        next_status =
-          if existing.status == "approved" and raw_status == "proposed" do
-            "approved"
-          else
-            raw_status
-          end
+      # Proposing a term that is already approved changes nothing.
+      %Term{status: "approved"} = existing when raw_status == "proposed" ->
+        {:ok, Repo.preload(existing, [:created_by, :source_document])}
 
-        if existing.status == "approved" and raw_status == "proposed" do
-          {:ok, Repo.preload(existing, [:created_by, :source_document])}
+      %Term{} = existing ->
+        if existing.status == "approved" and not can_manage?(user, existing) do
+          {:error, :forbidden}
         else
           existing
           |> Term.changeset(%{
             term: raw_term,
             definition: raw_def,
-            status: next_status,
+            status: if(existing.status == "approved", do: "approved", else: status),
             source_document_id: source_doc_id || existing.source_document_id
           })
           |> Repo.update()
@@ -110,7 +115,7 @@ defmodule Alexandria.Glossary do
         |> Term.changeset(%{
           term: raw_term,
           definition: raw_def,
-          status: raw_status,
+          status: status,
           source_document_id: source_doc_id,
           created_by_id: user.id
         })
@@ -119,30 +124,53 @@ defmodule Alexandria.Glossary do
     end
   end
 
-  def update_term(%Term{} = term, attrs) when is_map(attrs) do
-    term
-    |> Term.changeset(attrs)
-    |> Repo.update()
-    |> broadcast_ok()
+  @doc "Whether `user` may approve terms that come from `source_doc` (or from no document)."
+  def can_approve?(%User{is_admin: true}, _source_doc), do: true
+
+  def can_approve?(%User{} = user, %Document{} = doc) do
+    doc.review_mode != "review" and Documents.can_edit?(user, doc)
   end
 
-  def approve_term(%Term{} = term) do
-    term
-    |> Term.changeset(%{status: "approved"})
-    |> Repo.update()
-    |> broadcast_ok()
+  def can_approve?(_, _), do: false
+
+  @doc "Whether `user` may approve, change and remove this term."
+  def can_manage?(user, %Term{} = term) do
+    can_approve?(user, Repo.preload(term, :source_document).source_document)
   end
 
-  def delete_term(%Term{} = term) do
-    case Repo.delete(term) do
-      {:ok, deleted} ->
-        broadcast()
-        {:ok, deleted}
+  @doc "Like `can_manage?/2`, but people may also change their own open proposals."
+  def can_edit?(%User{id: id}, %Term{status: "proposed", created_by_id: id}), do: true
+  def can_edit?(user, term), do: can_manage?(user, term)
 
-      err ->
-        err
+  def update_term(user, %Term{} = term, attrs) when is_map(attrs) do
+    changeset = Term.changeset(term, Map.take(attrs, ["term", "definition", "status"]))
+    approves? = Ecto.Changeset.get_change(changeset, :status) == "approved"
+
+    if can_edit?(user, term) and (not approves? or can_manage?(user, term)) do
+      changeset |> Repo.update() |> broadcast_ok()
+    else
+      {:error, :forbidden}
     end
   end
+
+  def approve_term(user, %Term{} = term), do: update_term(user, term, %{"status" => "approved"})
+
+  def delete_term(user, %Term{} = term) do
+    with true <- can_edit?(user, term) || {:error, :forbidden},
+         {:ok, deleted} <- Repo.delete(term) do
+      broadcast()
+      {:ok, deleted}
+    end
+  end
+
+  defp readable_document(user, id) when is_binary(id) do
+    case Documents.authorize_read(user, id) do
+      {:ok, doc} -> doc
+      _ -> nil
+    end
+  end
+
+  defp readable_document(_user, _id), do: nil
 
   @doc """
   Promotes a document's definition annotation into the approved global glossary.

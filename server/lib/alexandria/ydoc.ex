@@ -13,6 +13,14 @@ defmodule Alexandria.YDoc do
   def topic(%Document{id: doc_id}), do: "doc:#{doc_id}:annotations"
   def topic(doc_id) when is_binary(doc_id), do: "doc:#{doc_id}:annotations"
 
+  @doc """
+  Channel topic of a document's live draft. Discarding a draft starts a new
+  revision under a new topic, so a browser still holding the old content cannot
+  merge it into the new draft.
+  """
+  def collab_topic(doc_id, 0), do: "doc:#{doc_id}:collab"
+  def collab_topic(doc_id, revision), do: "doc:#{doc_id}@#{revision}:collab"
+
   def ensure_room(%Document{id: doc_id}), do: ensure_room(doc_id)
 
   def ensure_room(doc_id) when is_binary(doc_id) do
@@ -64,9 +72,38 @@ defmodule Alexandria.YDoc do
     end
   end
 
-  def apply_client_update(doc_or_id, update_bin, author \\ nil) when is_binary(update_bin) do
+  @doc "Applies a client's update, or returns `{:error, :stale_draft}` if `revision` was discarded."
+  def apply_client_update(doc_or_id, update_bin, author \\ nil, revision \\ nil) when is_binary(update_bin) do
     with {:ok, _pid} <- ensure_room(doc_or_id) do
-      YDocRoom.apply_client_update(resolve_id(doc_or_id), update_bin, author)
+      YDocRoom.apply_client_update(resolve_id(doc_or_id), update_bin, author, revision)
+    end
+  end
+
+  @doc """
+  Describes the live draft: its `revision`, the published `base_version` it was
+  started from or last published as, and whether it is `stale?`, meaning a newer
+  version was published some other way (API, MCP, restore).
+  """
+  def draft_status(%Document{} = doc) do
+    with {:ok, _pid} <- ensure_room(doc) do
+      {:ok, YDocRoom.draft_status(doc.id, doc.latest_version)}
+    end
+  end
+
+  @doc "Records that the draft's current content was published as `version`."
+  def mark_published(doc_or_id, version) do
+    with {:ok, _pid} <- ensure_room(doc_or_id) do
+      YDocRoom.mark_published(resolve_id(doc_or_id), version)
+    end
+  end
+
+  @doc """
+  Discards the live draft, so the next editor starts from the latest version.
+  Does nothing but return `{:error, :stale_draft}` if `revision` is already gone.
+  """
+  def reset_draft(doc_or_id, revision) when is_integer(revision) do
+    with {:ok, _pid} <- ensure_room(doc_or_id) do
+      YDocRoom.reset_draft(resolve_id(doc_or_id), revision)
     end
   end
 

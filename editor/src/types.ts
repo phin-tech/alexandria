@@ -280,6 +280,15 @@ export interface GlobalGlossaryEntry {
   definition: string;
 }
 
+/** The shared live draft, compared with what has been published. */
+export interface DraftState {
+  revision: number;
+  /** A version was published that this draft does not contain. */
+  stale: boolean;
+  /** When stale: the published content the draft was started from. */
+  base_ast?: DocumentAST | null;
+}
+
 export interface EditorConfig {
   docId: string;
   pubId: string;
@@ -293,7 +302,9 @@ export interface EditorConfig {
   annotations: AnnotationRecord[];
   globalGlossary?: GlobalGlossaryEntry[];
   useGlobalGlossary?: boolean;
-  onPublish?: (xml: string) => Promise<{ version: number; url: string }>;
+  draft?: DraftState;
+  onPublish?: (xml: string, overwrite?: boolean) => Promise<{ version: number; url: string }>;
+  onResetDraft?: (revision: number) => Promise<unknown>;
   onCreateAnnotation?: (payload: {
     node_id: string;
     kind: string;
@@ -318,7 +329,7 @@ export interface EditorConfig {
     body: string,
   ) => Promise<AnnotationRecord | unknown>;
   onDeleteAnnotation?: (id: string) => Promise<unknown>;
-  onPromoteGlobal?: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onPromoteGlobal?: (id: string) => Promise<{ ok: boolean; proposed?: boolean; error?: string }>;
   onUploadImage?: (file: File) => Promise<{ name: string; url: string }>;
   backUrl?: string;
   manageUrl?: string;
@@ -329,6 +340,7 @@ export interface EditorHandle {
   getXml: () => string;
   setAnnotations: (list: AnnotationRecord[]) => void;
   setGlobalGlossary?: (list: GlobalGlossaryEntry[]) => void;
+  setPublished?: (payload: { version: number; draft: DraftState }) => void;
 }
 
 export type CollaboratorPresence = {

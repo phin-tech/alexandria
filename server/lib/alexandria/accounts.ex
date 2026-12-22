@@ -70,9 +70,7 @@ defmodule Alexandria.Accounts do
       Repo.transaction(fn ->
         case user |> User.password_changeset(%{password: password}) |> Repo.update() do
           {:ok, updated} ->
-            from(t in ApiToken, where: t.user_id == ^user.id and is_nil(t.revoked_at))
-            |> Repo.update_all(set: [revoked_at: DateTime.utc_now()])
-
+            revoke_all_api_tokens(user)
             updated
 
           {:error, changeset} ->
@@ -138,6 +136,16 @@ defmodule Alexandria.Accounts do
 
   def ensure_bootstrap_admin(_, _), do: :noop
 
+  @doc """
+  Whether this account is known to belong to whoever owns its email address.
+
+  With open sign-ups anyone can register somebody else's address, so only
+  accounts verified by single sign-on or created by an admin count. With
+  sign-ups off, every account was created by an admin.
+  """
+  def email_trusted?(%User{email_verified: true}), do: true
+  def email_trusted?(%User{}), do: not signups_enabled?()
+
   def get_user(nil), do: nil
 
   def get_user(id) when is_binary(id) do
@@ -177,6 +185,8 @@ defmodule Alexandria.Accounts do
 
   Only links an incoming OIDC identity to an existing local email account when
   `email_verified == true` to prevent account takeover via unverified IdP emails.
+  If nobody had confirmed that the local account belongs to that address, its
+  password, API tokens, sessions and AI settings are cleared while linking.
   """
   def find_or_create_oidc_user(%{
         provider: provider,
@@ -196,15 +206,13 @@ defmodule Alexandria.Accounts do
         case get_user_by_email(normalized_email) do
           %User{} = local_user ->
             if email_verified == true do
-              local_user
-              |> User.oidc_changeset(%{
+              link_oidc_identity(local_user, %{
                 email: local_user.email,
                 name: local_user.name || name,
                 oidc_provider: provider,
                 oidc_subject: subject,
                 email_verified: true
               })
-              |> Repo.update()
             else
               {:error, :email_not_verified}
             end
@@ -228,6 +236,34 @@ defmodule Alexandria.Accounts do
   end
 
   def find_or_create_oidc_user(_), do: {:error, :invalid_oidc_claims}
+
+  defp link_oidc_identity(user, attrs) do
+    changeset = User.oidc_changeset(user, attrs)
+
+    if email_trusted?(user) do
+      Repo.update(changeset)
+    else
+      result =
+        Repo.transaction(fn ->
+          case changeset |> User.clear_credentials() |> Repo.update() do
+            {:ok, updated} ->
+              revoke_all_api_tokens(user)
+              updated
+
+            {:error, changeset} ->
+              Repo.rollback(changeset)
+          end
+        end)
+
+      with {:ok, _} <- result, do: disconnect_sockets(user)
+      result
+    end
+  end
+
+  defp revoke_all_api_tokens(%User{id: user_id}) do
+    from(t in ApiToken, where: t.user_id == ^user_id and is_nil(t.revoked_at))
+    |> Repo.update_all(set: [revoked_at: DateTime.utc_now()])
+  end
 
   # ---------------------------------------------------------------------------
   # API Tokens (bearer auth; only SHA-256 digest stored in DB)

@@ -12,6 +12,8 @@ defmodule AlexandriaWeb.API.DocumentController do
   alias Alexandria.XML.{SvgSanitizer, Validator}
   alias AlexandriaWeb.API.Presenters
 
+  plug AlexandriaWeb.Plugs.RateLimit, :diagram when action == :diagram
+
   @rendered_csp "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: http:; frame-ancestors 'self'"
 
   def index(conn, params) do

@@ -28,7 +28,10 @@ defmodule AlexandriaWeb.API.GlossaryController do
       {:ok, term} ->
         conn
         |> put_status(:created)
-        |> json(%{term: Glossary.serialize_term(term)})
+        |> json(%{term: Glossary.serialize_term(term), approval_required: term.status == "proposed"})
+
+      {:error, :forbidden} ->
+        forbidden(conn)
 
       {:error, %Ecto.Changeset{} = cs} ->
         conn
@@ -49,9 +52,12 @@ defmodule AlexandriaWeb.API.GlossaryController do
           |> maybe_put("definition", params["definition"])
           |> maybe_put("status", params["status"])
 
-        case Glossary.update_term(term, attrs) do
+        case Glossary.update_term(conn.assigns.current_user, term, attrs) do
           {:ok, updated} ->
             json(conn, %{term: Glossary.serialize_term(updated)})
+
+          {:error, :forbidden} ->
+            forbidden(conn)
 
           {:error, %Ecto.Changeset{} = cs} ->
             conn
@@ -67,9 +73,20 @@ defmodule AlexandriaWeb.API.GlossaryController do
         conn |> put_status(:not_found) |> json(%{error: "not_found", message: "Glossary term not found"})
 
       term ->
-        {:ok, _} = Glossary.delete_term(term)
-        send_resp(conn, :no_content, "")
+        case Glossary.delete_term(conn.assigns.current_user, term) do
+          {:ok, _} -> send_resp(conn, :no_content, "")
+          {:error, :forbidden} -> forbidden(conn)
+        end
     end
+  end
+
+  defp forbidden(conn) do
+    conn
+    |> put_status(:forbidden)
+    |> json(%{
+      error: "forbidden",
+      message: "Only an admin or an editor of the term's source document can do this"
+    })
   end
 
   defp maybe_put(map, _key, nil), do: map

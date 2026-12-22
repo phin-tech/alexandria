@@ -13,6 +13,8 @@ Alexandria combines role-based access control, immutable published versions, anc
 
 - Documents with `visibility: "shared"` grant implicit **`viewer`** access to anyone (including anonymous readers).
 - Explicit collaborator rows override implicit access when higher (e.g., granting `commenter` or `editor` on a shared doc).
+- Email invites are accepted through their link. They are only accepted automatically at sign-in when the address is known to belong to the account: verified by single sign-on, created by an admin, or any account while sign-ups are off.
+- Approved global glossary terms can only be changed by an admin or an editor of the term's source document; anyone else's terms wait for approval at `/glossary`.
 - Manage collaborators from **`/documents/:slug/manage`** or via `POST`/`DELETE /api/v1/documents/:id/collaborators`.
 
 ## Annotations & Proposals
@@ -41,6 +43,7 @@ Opening **`/documents/:slug`** or **`/documents/:slug/edit`** on an XML or Markd
 
 - Authors and editors can edit live, drag-reorder blocks, use `/` commands, upload sanitized PNG/JPEG/WebP/GIF/SVG/`.excalidraw` assets, and edit Mermaid diagrams with live preview.
 - Commenters open the same Y.Doc room in read-only mode with full relative-position anchored inline commenting.
+- When a new version is published outside the editor (API, MCP, restore), a draft without edits moves to it automatically. A draft with edits shows a notice to keep it or discard it, and `draft/publish_xml` returns `409 stale_draft` until the request says `"overwrite": true`. Readers see the published version meanwhile.
 - Agents can participate in real time via `alexandria_apply_edit` and `alexandria_propose_suggestion`.
 
 ## Interactive HTML Report Commenting

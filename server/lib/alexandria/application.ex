@@ -7,6 +7,7 @@ defmodule Alexandria.Application do
   def start(_type, _args) do
     base_children = [
       Alexandria.Repo,
+      {Alexandria.RateLimit, clean_period: :timer.minutes(10)},
       {Phoenix.PubSub, name: Alexandria.PubSub},
       {Registry, keys: :unique, name: Alexandria.YDocRegistry},
       {DynamicSupervisor, strategy: :one_for_one, name: Alexandria.YDocSupervisor},

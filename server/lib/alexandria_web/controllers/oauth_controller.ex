@@ -16,6 +16,8 @@ defmodule AlexandriaWeb.OAuthController do
 
   alias Alexandria.OAuth
 
+  plug AlexandriaWeb.Plugs.RateLimit, :client_registration when action == :register
+
   def protected_resource(conn, _params) do
     if OAuth.enabled?() do
       json(conn, OAuth.protected_resource_metadata())

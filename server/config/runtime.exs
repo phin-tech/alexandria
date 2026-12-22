@@ -43,6 +43,10 @@ if raw_signups = System.get_env("ALLOW_SIGNUPS") do
   config :alexandria, :allow_signups, enabled
 end
 
+if client_ip_header = System.get_env("CLIENT_IP_HEADER") do
+  config :alexandria, :client_ip_header, client_ip_header |> String.trim() |> String.downcase()
+end
+
 if raw_oauth = System.get_env("MCP_OAUTH_ENABLED") do
   enabled = String.downcase(String.trim(raw_oauth)) not in ["false", "0", "no", "off"]
   config :alexandria, :mcp_oauth_enabled, enabled

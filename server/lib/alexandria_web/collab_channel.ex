@@ -3,7 +3,8 @@ defmodule AlexandriaWeb.CollabChannel do
   Role-enforced Phoenix Channel speaking the exact `y-phoenix-channel 0.3.0`
   wire protocol (`"yjs_sync"`, `"yjs"`, binary ArrayBuffer frames).
 
-  Topic: `"doc:<doc_id_or_slug>:collab"`
+  Topic: `"doc:<doc_id_or_slug>:collab"`, or `"doc:<doc_id>@<revision>:collab"`
+  once a draft has been discarded (see `Alexandria.YDoc.collab_topic/2`).
 
   RBAC rules enforced per frame:
   - `join`: requires `Documents.can_read?(user, doc)`
@@ -21,11 +22,11 @@ defmodule AlexandriaWeb.CollabChannel do
 
   @impl true
   def join("doc:" <> rest, _params, socket) do
-    with {:ok, doc_id_or_slug} <- extract_doc_ref(rest),
+    with {:ok, doc_id_or_slug, revision} <- extract_doc_ref(rest),
          {:ok, doc, role} <- Documents.authorize_role(socket.assigns[:current_user], doc_id_or_slug, :read),
-         {:ok, _pid} <- YDoc.ensure_room(doc) do
+         {:ok, %{revision: ^revision}} <- YDoc.draft_status(doc) do
       Phoenix.PubSub.subscribe(Alexandria.PubSub, Documents.access_topic(doc.id))
-      socket = socket |> assign(:doc_id, doc.id) |> assign_access(doc, role)
+      socket = socket |> assign(:doc_id, doc.id) |> assign(:revision, revision) |> assign_access(doc, role)
       %{can_edit: can_edit, can_comment: can_comment} = socket.assigns
 
       {:ok, %{doc_id: doc.id, role: Documents.role_name(role), can_edit: can_edit, can_comment: can_comment}, socket}
@@ -34,6 +35,7 @@ defmodule AlexandriaWeb.CollabChannel do
       {:error, :forbidden} -> {:error, %{reason: "forbidden"}}
       {:error, :unauthorized} -> {:error, %{reason: "unauthorized"}}
       {:error, _} -> {:error, %{reason: "unavailable"}}
+      {:ok, %{revision: _other}} -> {:error, %{reason: "stale_draft"}}
     end
   end
 
@@ -89,6 +91,8 @@ defmodule AlexandriaWeb.CollabChannel do
     end
   end
 
+  def handle_info(:draft_reset, socket), do: {:stop, {:shutdown, :draft_reset}, socket}
+
   @impl true
   def terminate(_reason, socket) do
     if doc_id = socket.assigns[:doc_id] do
@@ -139,13 +143,21 @@ defmodule AlexandriaWeb.CollabChannel do
     if not socket.assigns.can_edit do
       {:reply, {:error, %{reason: "forbidden"}}, socket}
     else
-      case YDoc.apply_client_update(socket.assigns.doc_id, update_bin, socket.assigns[:current_user]) do
+      case YDoc.apply_client_update(
+             socket.assigns.doc_id,
+             update_bin,
+             socket.assigns[:current_user],
+             socket.assigns.revision
+           ) do
         :ok ->
           broadcast_from!(socket, "yjs", {:binary, raw_frame})
           {:noreply, socket}
 
         {:error, :payload_too_large} ->
           {:reply, {:error, %{reason: "payload_too_large"}}, socket}
+
+        {:error, :stale_draft} ->
+          {:reply, {:error, %{reason: "stale_draft"}}, socket}
 
         {:error, {:invalid_update, _}} ->
           {:reply, {:error, %{reason: "invalid_update"}}, socket}
@@ -206,12 +218,17 @@ defmodule AlexandriaWeb.CollabChannel do
 
   defp extract_doc_ref(rest) when is_binary(rest) do
     if String.ends_with?(rest, ":collab") do
-      doc_ref = String.trim_trailing(rest, ":collab")
+      {doc_ref, revision} =
+        case rest |> String.trim_trailing(":collab") |> String.split("@", parts: 2) do
+          [ref, revision] -> {ref, Integer.parse(revision)}
+          [ref] -> {ref, {0, ""}}
+        end
 
-      if doc_ref != "" and not String.contains?(doc_ref, ":") do
-        {:ok, doc_ref}
+      with true <- doc_ref != "" and not String.contains?(doc_ref, ":"),
+           {revision, ""} <- revision do
+        {:ok, doc_ref, revision}
       else
-        {:error, :not_found}
+        _ -> {:error, :not_found}
       end
     else
       {:error, :not_found}

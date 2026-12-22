@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from 'svelte';
-  import { Editor } from '@tiptap/core';
+  import { Editor, type JSONContent } from '@tiptap/core';
   import StarterKit from '@tiptap/starter-kit';
   import BubbleMenu from '@tiptap/extension-bubble-menu';
   import Collaboration from '@tiptap/extension-collaboration';
@@ -39,7 +39,9 @@
     AnnotationRecord,
     CapturedAnchor,
     CollaboratorPresence,
+    DocumentAST,
     DocumentMetaState,
+    DraftState,
     EditorConfig,
     GlobalGlossaryEntry,
     Reference,
@@ -118,6 +120,9 @@
   let docSubtitle = $state('');
   let currentVersion = $state(1);
   let publishing = $state(false);
+  // Set while the draft lacks a newer published version; `keep` once the user chose the draft.
+  let draftConflict: 'ask' | 'keep' | null = $state(null);
+  let resettingDraft = $state(false);
   let toast: { message: string; url?: string; error?: boolean } | null = $state(null);
   let collaborators: CollaboratorPresence[] = $state([]);
   let annotations: AnnotationRecord[] = $state([]);
@@ -184,6 +189,7 @@
   // Non-reactive runtime references
   let editor: Editor | null = null;
   let ydoc: Y.Doc | null = null;
+  let draft: DraftState = { revision: 0, stale: false };
   let metaMap: Y.Map<unknown> | null = null;
   let refsArray: Y.Array<Reference> | null = null;
   let awareness: Awareness | null = null;
@@ -317,7 +323,7 @@
     if (!config.onPromoteGlobal) return;
     const res = await config.onPromoteGlobal(annotationId);
     if (res?.ok) {
-      showToast('Added to global glossary');
+      showToast(res.proposed ? 'Proposed for the global glossary' : 'Added to global glossary');
     } else {
       showToast(res?.error || 'Could not promote definition', { error: true });
     }
@@ -408,6 +414,79 @@
   export function getXml(): string {
     if (!editor) return '';
     return proseMirrorToXml(editor.getJSON(), readMetaState(), readReferences());
+  }
+
+  /** The editor always keeps an empty paragraph at the end, which is not an edit. */
+  function withoutTrailingBlanks(doc: JSONContent): JSONContent {
+    const content = [...(doc.content ?? [])];
+    while (content.at(-1)?.type === 'paragraph' && !content.at(-1)?.content?.length) content.pop();
+    return { ...doc, content };
+  }
+
+  /** Whether the draft still equals `ast`, i.e. nobody edited it since it was started. */
+  function draftEquals(ast: DocumentAST): boolean {
+    if (!editor) return false;
+    const updated = '';
+    const meta: DocumentMetaState = {
+      id: ast.id || config.docId,
+      lang: ast.lang || 'en',
+      title: ast.title || 'Untitled Document',
+      subtitle: ast.subtitle?.trim() ? ast.subtitle : null,
+      summary: null,
+      authors: ast.meta?.authors ?? [],
+      tags: ast.meta?.tags ?? [],
+      status: ast.meta?.status ?? 'draft',
+      created: ast.meta?.created ?? null,
+      updated,
+    };
+    try {
+      const base = editor.schema.nodeFromJSON(astToProseMirror(ast)).toJSON();
+      const current = { ...readMetaState(), summary: null, updated };
+      const refs = refsArray?.toArray() ?? [];
+      return (
+        proseMirrorToXml(withoutTrailingBlanks(base), meta, ast.references ?? []) ===
+        proseMirrorToXml(withoutTrailingBlanks(editor.getJSON()), current, refs)
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  /** Moves an untouched outdated draft to the latest version; asks if it has edits. */
+  function resolveStaleDraft() {
+    if (!draft.stale || !canEdit || syncStatus !== 'synced' || draftConflict) return;
+    if (draft.base_ast && draftEquals(draft.base_ast)) {
+      void resetDraft();
+    } else {
+      draftConflict = 'ask';
+    }
+  }
+
+  async function resetDraft() {
+    if (!config.onResetDraft || resettingDraft) return;
+    resettingDraft = true;
+    try {
+      await config.onResetDraft(draft.revision); // the page reloads
+    } catch (err) {
+      draftConflict = 'ask';
+      showToast(err instanceof Error ? err.message : 'Could not load the new version', { error: true });
+    } finally {
+      resettingDraft = false;
+    }
+  }
+
+  export function setPublished(payload: { version: number; draft: DraftState }) {
+    const isNew = payload.version > currentVersion;
+    currentVersion = payload.version;
+    draft = payload.draft;
+    if (!draft.stale) {
+      draftConflict = null;
+    } else if (canEdit) {
+      draftConflict = null; // an earlier choice did not cover this version
+      resolveStaleDraft();
+    } else if (isNew) {
+      showToast(`Version ${payload.version} was published`, { url: window.location.pathname });
+    }
   }
 
   export function setAnnotations(list: AnnotationRecord[]) {
@@ -734,10 +813,14 @@
 
   async function handlePublish() {
     if (!canEdit || !config.onPublish || publishing) return;
+    if (draftConflict === 'ask') {
+      showToast('Choose above whether to keep the draft first.', { error: true });
+      return;
+    }
     publishing = true;
     try {
       const xml = getXml();
-      const result = await config.onPublish(xml);
+      const result = await config.onPublish(xml, draftConflict === 'keep');
       currentVersion = result.version;
       showToast(`Published v${result.version}`, { url: result.url });
     } catch (err) {
@@ -808,6 +891,7 @@
     docTitle = config.initialAst.title || '';
     docSubtitle = config.initialAst.subtitle ?? '';
     currentVersion = config.version ?? 1;
+    draft = config.draft ?? draft;
     annotations = Array.isArray(config.annotations) ? [...config.annotations] : [];
     globalGlossary = Array.isArray(config.globalGlossary) ? [...config.globalGlossary] : [];
 
@@ -829,8 +913,15 @@
     });
 
     // Optional live sync via y-phoenix-channel (graceful standalone fallback!)
-    let providerForCaret: { awareness: Awareness } = { awareness };
-    const shouldTrySocket = Boolean(config.socketToken || config.socketUrl);
+    // Extensions subscribe to their provider, so the offline stand-in needs `on` and `off` too.
+    let providerForCaret: Pick<PhoenixChannelProvider, 'awareness' | 'on' | 'off'> = {
+      awareness,
+      on: () => {},
+      off: () => {},
+    };
+    // Readers get the published version rather than a draft that lags behind it.
+    const shouldTrySocket =
+      Boolean(config.socketToken || config.socketUrl) && !(draft.stale && !canEdit);
     if (shouldTrySocket) {
       syncStatus = 'syncing';
       try {
@@ -854,7 +945,9 @@
 
         phoenixProvider = new PhoenixChannelProvider(
           phoenixSocket,
-          `doc:${config.docId}:collab`,
+          draft.revision > 0
+            ? `doc:${config.docId}@${draft.revision}:collab`
+            : `doc:${config.docId}:collab`,
           ydoc,
           {
             awareness,
@@ -871,6 +964,7 @@
               seedTimer = null;
             }
             seedContentIfEmpty();
+            resolveStaleDraft();
           }
         });
         phoenixProvider.on('status', ({ status }: { status: string }) => {
@@ -1207,6 +1301,27 @@
       </button>
     </div>
   </header>
+
+  {#if draftConflict === 'ask'}
+    <div class="ax-draft-notice" role="alert">
+      <p>
+        <strong>Version {currentVersion} was published outside this draft.</strong>
+        The draft has changes of its own, so you need to pick one. Publishing the draft replaces
+        what version {currentVersion} changed.
+      </p>
+      <div class="ax-draft-notice-actions">
+        <a href={`/documents/${encodeURIComponent(config.pubId)}/v/${currentVersion}`} target="_blank" rel="noopener">
+          View version {currentVersion}
+        </a>
+        <button type="button" class="ax-mini-btn" onclick={() => (draftConflict = 'keep')}>
+          Keep the draft
+        </button>
+        <button type="button" class="ax-mini-btn" disabled={resettingDraft} onclick={resetDraft}>
+          Discard the draft and load version {currentVersion}
+        </button>
+      </div>
+    </div>
+  {/if}
 
   <!-- Floating Bubble Menu (hidden until TipTap positions it on text selection) -->
   <div

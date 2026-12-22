@@ -1,7 +1,8 @@
 defmodule AlexandriaWeb.GlossaryLive do
   @moduledoc """
   Shared global glossary management page (`/glossary`).
-  Anyone signed in may browse, add, edit, approve agent-proposed terms, or delete terms.
+  Anyone signed in may browse and propose terms; see `Alexandria.Glossary` for who may
+  approve, change and delete them.
   Approved terms automatically highlight with hover tooltips across every document
   where `use_global_glossary` is enabled (without mutating archived snapshots).
   """
@@ -9,6 +10,8 @@ defmodule AlexandriaWeb.GlossaryLive do
   use AlexandriaWeb, :live_view
 
   alias Alexandria.Glossary
+
+  @forbidden "Only an admin or an editor of the term's source document can do this."
 
   @impl true
   def mount(_params, _session, socket) do
@@ -48,7 +51,16 @@ defmodule AlexandriaWeb.GlossaryLive do
            |> assign(:new_term, "")
            |> assign(:new_definition, "")
            |> load_terms(socket.assigns.query)
-           |> put_flash(:info, "Saved global definition for \"#{t.term}\".")}
+           |> put_flash(
+             :info,
+             if(t.status == "approved",
+               do: "Saved global definition for \"#{t.term}\".",
+               else: "Proposed \"#{t.term}\". It goes live once it is approved."
+             )
+           )}
+
+        {:error, :forbidden} ->
+          {:noreply, put_flash(socket, :error, @forbidden)}
 
         {:error, %Ecto.Changeset{} = cs} ->
           {:noreply, put_flash(socket, :error, format_errors(cs))}
@@ -73,13 +85,16 @@ defmodule AlexandriaWeb.GlossaryLive do
         {:noreply, put_flash(socket, :error, "Term not found.")}
 
       existing ->
-        case Glossary.update_term(existing, %{"term" => term, "definition" => definition}) do
+        case Glossary.update_term(socket.assigns.current_user, existing, %{"term" => term, "definition" => definition}) do
           {:ok, updated} ->
             {:noreply,
              socket
              |> assign(:editing_id, nil)
              |> load_terms(socket.assigns.query)
              |> put_flash(:info, "Updated \"#{updated.term}\".")}
+
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, @forbidden)}
 
           {:error, %Ecto.Changeset{} = cs} ->
             {:noreply, put_flash(socket, :error, format_errors(cs))}
@@ -94,12 +109,15 @@ defmodule AlexandriaWeb.GlossaryLive do
         {:noreply, put_flash(socket, :error, "Term not found.")}
 
       term ->
-        case Glossary.approve_term(term) do
+        case Glossary.approve_term(socket.assigns.current_user, term) do
           {:ok, updated} ->
             {:noreply,
              socket
              |> load_terms(socket.assigns.query)
              |> put_flash(:info, "Approved \"#{updated.term}\" — it now highlights across all documents.")}
+
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, @forbidden)}
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Could not approve term.")}
@@ -114,12 +132,15 @@ defmodule AlexandriaWeb.GlossaryLive do
         {:noreply, put_flash(socket, :error, "Term not found.")}
 
       term ->
-        case Glossary.delete_term(term) do
+        case Glossary.delete_term(socket.assigns.current_user, term) do
           {:ok, _} ->
             {:noreply,
              socket
              |> load_terms(socket.assigns.query)
              |> put_flash(:info, "Removed \"#{term.term}\" from global glossary.")}
+
+          {:error, :forbidden} ->
+            {:noreply, put_flash(socket, :error, @forbidden)}
 
           {:error, _} ->
             {:noreply, put_flash(socket, :error, "Could not delete term.")}
@@ -131,7 +152,11 @@ defmodule AlexandriaWeb.GlossaryLive do
     terms = Glossary.list_terms(%{"q" => q})
     {proposed, approved} = Enum.split_with(terms, &(&1.status == "proposed"))
 
+    user = socket.assigns.current_user
+
     socket
+    |> assign(:manageable, for(t <- terms, Glossary.can_manage?(user, t), into: MapSet.new(), do: t.id))
+    |> assign(:editable, for(t <- terms, Glossary.can_edit?(user, t), into: MapSet.new(), do: t.id))
     |> assign(:proposed_terms, proposed)
     |> assign(:approved_terms, approved)
   end
@@ -189,7 +214,7 @@ defmodule AlexandriaWeb.GlossaryLive do
     </div>
 
     <div :if={@proposed_terms != []} class="side-card" style="margin-bottom: 1.25rem; border-color: var(--warn-border);">
-      <h2 class="side-title">Proposed by agents (<%= length(@proposed_terms) %>)</h2>
+      <h2 class="side-title">Waiting for approval (<%= length(@proposed_terms) %>)</h2>
       <div class="collab-list">
         <div :for={t <- @proposed_terms} class="collab-row" style="align-items:flex-start;gap:1rem;">
           <div style="flex:1;min-width:0;">
@@ -200,8 +225,8 @@ defmodule AlexandriaWeb.GlossaryLive do
             <p style="margin:0.35rem 0 0;font-size:0.88rem;color:var(--ink-secondary);"><%= t.definition %></p>
           </div>
           <div class="collab-actions" style="flex-shrink:0;">
-            <button type="button" phx-click="approve_term" phx-value-id={t.id} class="btn btn-primary btn-sm">Approve</button>
-            <button type="button" phx-click="delete_term" phx-value-id={t.id} class="btn btn-sm">Dismiss</button>
+            <button :if={t.id in @manageable} type="button" phx-click="approve_term" phx-value-id={t.id} class="btn btn-primary btn-sm">Approve</button>
+            <button :if={t.id in @editable} type="button" phx-click="delete_term" phx-value-id={t.id} class="btn btn-sm">Dismiss</button>
           </div>
         </div>
       </div>
@@ -250,7 +275,7 @@ defmodule AlexandriaWeb.GlossaryLive do
                 </div>
                 <p style="margin:0.35rem 0 0;font-size:0.88rem;color:var(--ink-secondary);"><%= t.definition %></p>
               </div>
-              <div class="collab-actions" style="flex-shrink:0;">
+              <div :if={t.id in @manageable} class="collab-actions" style="flex-shrink:0;">
                 <button type="button" phx-click="start_edit" phx-value-id={t.id} class="btn btn-sm">Edit</button>
                 <button
                   type="button"

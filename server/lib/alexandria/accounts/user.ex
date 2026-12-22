@@ -48,6 +48,20 @@ defmodule Alexandria.Accounts.User do
     |> validate_length(:name, max: 120)
     |> unique_constraint(:email)
     |> put_password_hash()
+    # An admin choosing the address vouches for it.
+    |> put_change(:email_verified, true)
+  end
+
+  @doc "Removes everything a previous holder of the account could still use."
+  def clear_credentials(changeset) do
+    change(changeset, %{
+      password_hash: nil,
+      ai_provider: nil,
+      ai_base_url: nil,
+      ai_model: nil,
+      ai_api_key_encrypted: nil,
+      ai_api_key_last4: nil
+    })
   end
 
   def password_changeset(user, attrs) do

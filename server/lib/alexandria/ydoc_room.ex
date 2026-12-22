@@ -7,6 +7,9 @@ defmodule Alexandria.YDocRoom do
   validated by `Yex.apply_update/2`, appended to `document_ydoc_updates`, and
   compacted into `document_drafts.ydoc_state` every 50 updates (or on clean
   termination / explicit `compact/1`).
+
+  `document_drafts.base_version` is the published version the draft builds on,
+  and `revision` counts how often the draft was discarded and started over.
   """
 
   use GenServer
@@ -38,9 +41,13 @@ defmodule Alexandria.YDocRoom do
     GenServer.call(via(doc_id), {:encode_diff, state_vector})
   end
 
-  def apply_client_update(doc_id, update_bin, author \\ nil) when is_binary(update_bin) do
-    GenServer.call(via(doc_id), {:apply_client_update, update_bin, author})
+  def apply_client_update(doc_id, update_bin, author \\ nil, revision \\ nil) when is_binary(update_bin) do
+    GenServer.call(via(doc_id), {:apply_client_update, update_bin, author, revision})
   end
+
+  def draft_status(doc_id, latest_version), do: GenServer.call(via(doc_id), {:draft_status, latest_version})
+  def mark_published(doc_id, version), do: GenServer.call(via(doc_id), {:mark_published, version})
+  def reset_draft(doc_id, revision), do: GenServer.call(via(doc_id), {:reset_draft, revision})
 
   def apply_awareness_update(doc_id, awareness_bin, socket_pid, topic \\ nil)
       when is_binary(awareness_bin) and is_pid(socket_pid) do
@@ -76,29 +83,34 @@ defmodule Alexandria.YDocRoom do
         {:stop, :not_found}
 
       doc ->
-        ydoc = Yex.Doc.new()
-        {:ok, awareness} = Yex.Awareness.new(ydoc)
-        # Clear the server's own implicit client state so only connected peers appear.
-        :ok = Yex.Awareness.clean_local_state(awareness)
-        awareness_sub = Yex.Awareness.monitor_update(awareness)
-
-        {pending_ids, base_version} = hydrate_doc(doc, ydoc)
-
-        {:ok,
-         %{
-           doc_id: doc.id,
-           base_version: max(base_version || doc.latest_version, 1),
-           ydoc: ydoc,
-           awareness: awareness,
-           awareness_sub: awareness_sub,
-           pending_update_ids: pending_ids,
-           update_count: length(pending_ids),
-           compact_timer: nil,
-           monitors: %{},
-           socket_clients: %{},
-           socket_topics: %{}
-         }}
+        {:ok, load_state(doc)}
     end
+  end
+
+  defp load_state(doc) do
+    ydoc = Yex.Doc.new()
+    {:ok, awareness} = Yex.Awareness.new(ydoc)
+    # Clear the server's own implicit client state so only connected peers appear.
+    :ok = Yex.Awareness.clean_local_state(awareness)
+    awareness_sub = Yex.Awareness.monitor_update(awareness)
+
+    {pending_ids, draft} = hydrate_doc(doc, ydoc)
+
+    %{
+      doc_id: doc.id,
+      base_version: max((draft && draft.base_version) || doc.latest_version, 1),
+      revision: (draft && draft.revision) || 0,
+      has_content?: pending_ids != [] or (draft != nil and draft.ydoc_state not in [nil, ""]),
+      ydoc: ydoc,
+      awareness: awareness,
+      awareness_sub: awareness_sub,
+      pending_update_ids: pending_ids,
+      update_count: length(pending_ids),
+      compact_timer: nil,
+      monitors: %{},
+      socket_clients: %{},
+      socket_topics: %{}
+    }
   end
 
   @impl true
@@ -131,7 +143,55 @@ defmodule Alexandria.YDocRoom do
   end
 
   @impl true
-  def handle_call({:apply_client_update, update_bin, author}, _from, state) do
+  def handle_call({:draft_status, latest_version}, _from, state) do
+    {:reply,
+     %{
+       revision: state.revision,
+       base_version: state.base_version,
+       stale?: state.has_content? and state.base_version < latest_version
+     }, state}
+  end
+
+  @impl true
+  def handle_call({:mark_published, version}, _from, %{has_content?: true} = state) do
+    {:reply, :ok, save_base_version(state, version)}
+  end
+
+  # Without content there is no draft; its base is set when content arrives.
+  def handle_call({:mark_published, _version}, _from, state), do: {:reply, :ok, state}
+
+  @impl true
+  def handle_call({:reset_draft, revision}, _from, %{revision: current} = state) when revision != current do
+    {:reply, {:error, :stale_draft}, state}
+  end
+
+  def handle_call({:reset_draft, revision}, _from, state) do
+    state = cancel_compact_timer(state)
+    doc = Documents.get_document(state.doc_id)
+
+    {:ok, _} =
+      Repo.transaction(fn ->
+        Repo.delete_all(from(u in DocumentYDocUpdate, where: u.document_id == ^state.doc_id))
+        put_draft!(state.doc_id, base_version: max(doc.latest_version, 1), revision: revision + 1, ydoc_state: nil)
+      end)
+
+    Yex.Awareness.demonitor_update(state.awareness_sub)
+    Enum.each(state.monitors, fn {_pid, ref} -> Process.demonitor(ref, [:flush]) end)
+
+    # Channels close their connection and open pages reload.
+    Phoenix.PubSub.broadcast(Alexandria.PubSub, Documents.access_topic(state.doc_id), :draft_reset)
+    Phoenix.PubSub.broadcast(Alexandria.PubSub, Alexandria.YDoc.topic(state.doc_id), {:draft_reset, state.doc_id})
+
+    {:reply, :ok, load_state(doc)}
+  end
+
+  @impl true
+  def handle_call({:apply_client_update, _bin, _author, revision}, _from, %{revision: current} = state)
+      when revision not in [nil, current] do
+    {:reply, {:error, :stale_draft}, state}
+  end
+
+  def handle_call({:apply_client_update, update_bin, author, _revision}, _from, state) do
     if byte_size(update_bin) > @max_frame_bytes do
       {:reply, {:error, :payload_too_large}, state}
     else
@@ -139,6 +199,7 @@ defmodule Alexandria.YDocRoom do
 
       case Yex.apply_update(state.ydoc, update_bin) do
         :ok ->
+          state = start_draft(state)
           now = DateTime.utc_now()
 
           case %DocumentYDocUpdate{}
@@ -213,6 +274,7 @@ defmodule Alexandria.YDocRoom do
     with {:ok, before_sv} <- Yex.encode_state_vector(state.ydoc),
          {:ok, result_meta} <- perform_agent_edit(state.ydoc, edit),
          {:ok, delta} <- Yex.encode_state_as_update(state.ydoc, before_sv) do
+      state = start_draft(state)
       author_id = extract_author_id(author)
       now = DateTime.utc_now()
 
@@ -227,7 +289,7 @@ defmodule Alexandria.YDocRoom do
         {:ok, row} ->
           case Yex.Sync.message_encode({:sync, {:sync_update, delta}}) do
             {:ok, frame} ->
-              AlexandriaWeb.Endpoint.broadcast("doc:#{state.doc_id}:collab", "yjs", {:binary, frame})
+              AlexandriaWeb.Endpoint.broadcast(Alexandria.YDoc.collab_topic(state.doc_id, state.revision), "yjs", {:binary, frame})
 
             _ ->
               :ok
@@ -367,7 +429,26 @@ defmodule Alexandria.YDocRoom do
       end
     end)
 
-    {Enum.map(updates, fn {id, _} -> id end), draft && draft.base_version}
+    {Enum.map(updates, fn {id, _} -> id end), draft}
+  end
+
+  # The first content of a draft comes from the version that is latest right now.
+  defp start_draft(%{has_content?: true} = state), do: state
+
+  defp start_draft(state) do
+    latest = Documents.get_document(state.doc_id).latest_version
+    save_base_version(%{state | has_content?: true}, max(latest, 1))
+  end
+
+  defp save_base_version(state, version) do
+    put_draft!(state.doc_id, base_version: version, revision: state.revision)
+    %{state | base_version: version}
+  end
+
+  defp put_draft!(doc_id, fields) do
+    (Repo.get_by(DocumentDraft, document_id: doc_id) || %DocumentDraft{document_id: doc_id})
+    |> Ecto.Changeset.change(fields)
+    |> Repo.insert_or_update!()
   end
 
   defp maybe_schedule_compact(%{compact_timer: ref} = state) when not is_nil(ref), do: state
@@ -390,25 +471,7 @@ defmodule Alexandria.YDocRoom do
     with {:ok, snapshot_bin} <- Yex.encode_state_as_update(ydoc),
          {:ok, _} <-
            Repo.transaction(fn ->
-             now = DateTime.utc_now()
-
-             case Repo.get_by(DocumentDraft, document_id: doc_id) do
-               nil ->
-                 %DocumentDraft{}
-                 |> DocumentDraft.changeset(%{
-                   document_id: doc_id,
-                   base_version: base_version,
-                   revision: 0,
-                   state: %{},
-                   ydoc_state: snapshot_bin
-                 })
-                 |> Repo.insert!()
-
-               %DocumentDraft{} = existing ->
-                 existing
-                 |> Ecto.Changeset.change(ydoc_state: snapshot_bin, updated_at: now)
-                 |> Repo.update!()
-             end
+             put_draft!(doc_id, base_version: base_version, revision: state.revision, ydoc_state: snapshot_bin)
 
              if ids != [] do
                from(u in DocumentYDocUpdate,

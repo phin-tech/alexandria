@@ -355,6 +355,34 @@
   font-weight: 600;
 }
 
+.ax-draft-notice {
+  position: sticky;
+  top: 52px;
+  z-index: 39;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1.5rem;
+  padding: 0.7rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 0.84rem;
+}
+
+.ax-draft-notice p {
+  flex: 1 1 24rem;
+  margin: 0;
+}
+
+.ax-draft-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
 /* ── Layout: Editorial Paper Canvas + Right Margin Comment Rail ─────────── */
 
 .ax-workspace {

@@ -6,7 +6,7 @@ defmodule AlexandriaWeb.OIDCController do
 
   use AlexandriaWeb, :controller
 
-  alias Alexandria.Accounts
+  alias Alexandria.{Accounts, Documents}
   alias Alexandria.Accounts.OIDC
 
   @session_key :oidc_session_params
@@ -60,10 +60,12 @@ defmodule AlexandriaWeb.OIDCController do
 
             case Accounts.find_or_create_oidc_user(claims) do
               {:ok, user} ->
+                Documents.redeem_pending_invites(user, get_session(conn, :pending_invite_token))
                 token = Accounts.create_session_token(user)
 
                 conn
                 |> configure_session(renew: true)
+                |> delete_session(:pending_invite_token)
                 |> put_session(:session_token, token)
                 |> put_flash(:info, "Signed in with #{Keyword.get(cfg, :provider_name, "SSO")}.")
                 |> redirect(to: ~p"/")

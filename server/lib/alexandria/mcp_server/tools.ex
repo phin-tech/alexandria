@@ -1393,6 +1393,9 @@ defmodule Alexandria.MCPServer.Tools do
               {:ok, term} ->
                 Tools.ok(%{"term" => Glossary.serialize_term(term), "approval_required" => term.status == "proposed"})
 
+              {:error, :forbidden} ->
+                Tools.err(%{"error" => "forbidden", "message" => "This term is already approved; only an admin or an editor of its source document can change it"})
+
               {:error, %Ecto.Changeset{} = cs} ->
                 Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
             end

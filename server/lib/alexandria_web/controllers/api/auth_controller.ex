@@ -4,6 +4,9 @@ defmodule AlexandriaWeb.API.AuthController do
   alias Alexandria.Accounts
   alias AlexandriaWeb.API.Presenters
 
+  plug AlexandriaWeb.Plugs.RateLimit, :register when action == :register
+  plug AlexandriaWeb.Plugs.RateLimit, :sign_in when action == :create_token
+
   def register(conn, params) do
     with {:ok, user} <- Accounts.public_register_user(params),
          {:ok, api_token, plaintext} <- Accounts.create_api_token(user, params["name"] || "default") do

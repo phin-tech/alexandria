@@ -332,7 +332,8 @@
           handle = window.AlexandriaEditor.mount(this.el, {
             ...cfg,
             csrfToken: csrfToken || "",
-            onPublish: async (xml) => {
+            onResetDraft: (revision) => pushAsync("editor_reset_draft", { revision }),
+            onPublish: async (xml, overwrite) => {
               if (cfg.createMode) {
                 const reply = await new Promise((resolve, reject) => {
                   this.pushEvent("editor_publish_new", { xml }, (res) => {
@@ -356,6 +357,7 @@
                   body: JSON.stringify({
                     xml,
                     provenance: { harness: "tiptap-yjs-editor" },
+                    overwrite: overwrite === true,
                   }),
                 },
               );
@@ -363,7 +365,7 @@
               if (!res.ok) {
                 const details = Array.isArray(data.errors)
                   ? data.errors.map((e) => e.message).join("; ")
-                  : data.error || `HTTP ${res.status}`;
+                  : data.message || data.error || `HTTP ${res.status}`;
                 throw new Error(details || "Publish failed");
               }
               const ver = data.version?.version;
@@ -390,7 +392,7 @@
               pushAsync("editor_delete_annotation", { id }),
             onPromoteGlobal: (id) =>
               pushAsync("editor_promote_global", { id }).then(
-                () => ({ ok: true }),
+                (reply) => ({ ok: true, proposed: reply?.term?.status === "proposed" }),
                 (err) => ({ ok: false, error: err?.message || String(err) }),
               ),
             onUploadImage: cfg.createMode
@@ -421,6 +423,9 @@
         }
 
         this._editor = handle;
+        this._draftRevision = cfg.draft?.revision ?? 0;
+        this.handleEvent("version_published", (payload) => this._editor?.setPublished?.(payload));
+        this.handleEvent("draft_reset", () => window.location.reload());
         this.handleEvent("annotations_updated", ({ annotations }) => {
           if (this._editor && Array.isArray(annotations)) {
             this._editor.setAnnotations(annotations);
@@ -431,6 +436,14 @@
             this._editor.setGlobalGlossary(globalGlossary);
           }
         });
+      },
+      reconnected() {
+        // The draft may have been discarded while this page was offline.
+        try {
+          const cfgEl = document.getElementById(this.el.dataset.configId || "");
+          const revision = JSON.parse(cfgEl.dataset.config).draft?.revision ?? 0;
+          if (revision !== this._draftRevision) window.location.reload();
+        } catch (_) {}
       },
       destroyed() {
         this._editor?.destroy();

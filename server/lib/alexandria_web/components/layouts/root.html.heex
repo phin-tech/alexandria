@@ -5,13 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="csrf-token" content={get_csrf_token()} />
     <title><%= assigns[:page_title] || "Alexandria" %> · Alexandria</title>
-    <script src="/theme.js"></script>
-    <link rel="stylesheet" href={~p"/app.css"} />
-    <link :if={assigns[:load_editor]} rel="stylesheet" href="/editor/alexandria-editor.css" />
+    <script src={asset_url("/theme.js")}></script>
+    <link rel="stylesheet" href={asset_url("/app.css")} />
+    <link :if={assigns[:load_editor]} rel="stylesheet" href={asset_url("/editor/alexandria-editor.css")} />
     <script defer src="/vendor/phoenix/phoenix.min.js"></script>
     <script defer src="/vendor/phoenix_live_view/phoenix_live_view.min.js"></script>
-    <script :if={assigns[:load_editor]} defer src="/editor/alexandria-editor.js"></script>
-    <script defer src={~p"/app.js"}></script>
+    <script :if={assigns[:load_editor]} defer src={asset_url("/editor/alexandria-editor.js")}></script>
+    <script defer src={asset_url("/app.js")}></script>
   </head>
   <body>
     <%= @inner_content %>

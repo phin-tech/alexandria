@@ -1,7 +1,10 @@
+import { getSchema } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
 import { describe, expect, it } from 'vitest';
 import { astToProseMirror, proseMirrorToXml } from '../src/codec';
 import { renderMermaidSafe, sanitizeMermaidSvg } from '../src/mermaid';
-import type { DocumentAST, DocumentMetaState } from '../src/types';
+import { CiteMark, InlineMathMark, TermMark } from '../src/extensions/marks';
+import type { DocumentAST, DocumentMetaState, Inline } from '../src/types';
 
 /**
  * Exact AST representation of spec/examples/istio-migration.xml
@@ -381,6 +384,53 @@ describe('codec: astToProseMirror <-> proseMirrorToXml', () => {
     );
     expect(dupXml).toContain('<paragraph id="dup">First</paragraph>');
     expect(dupXml).toContain('<paragraph id="dup-2">Second</paragraph>');
+  });
+});
+
+describe('inline content', () => {
+  const text = (value: string): Inline => ({ type: 'text', text: value });
+  const cases: Array<[string, Inline, string]> = [
+    ['strong', { type: 'strong', children: [text('x')] }, '<strong>x</strong>'],
+    ['em', { type: 'em', children: [text('x')] }, '<em>x</em>'],
+    ['code', { type: 'code', text: 'x' }, '<inline-code>x</inline-code>'],
+    ['math', { type: 'math', text: 'a < b^2' }, '<inline-math>a &lt; b^2</inline-math>'],
+    ['math in strong', { type: 'strong', children: [{ type: 'math', text: 'x' }] }, '<inline-math>x</inline-math>'],
+    ['link', { type: 'link', href: '/a', title: null, text: 'x' }, '<link href="/a">x</link>'],
+    ['cite', { type: 'cite', ref: 'r', text: '[1]' }, '<cite ref="r">[1]</cite>'],
+    ['term', { type: 'term', ref: 'd', text: 'x' }, '<term ref="d">x</term>'],
+  ];
+
+  it.each(cases)('keeps %s through the editor', (_name, inline, expected) => {
+    const ast: DocumentAST = {
+      ...ISTIO_AST,
+      summary: [text('Sum '), inline],
+      references: [],
+      sections: [
+        { type: 'section', id: 's', heading: 'H', children: [{ type: 'paragraph', id: 'p', children: [text('Before '), inline, text(' after')] }] },
+      ],
+    };
+    const { summary, title } = ast;
+    const meta: DocumentMetaState = {
+      id: 'd', lang: 'en', title, subtitle: null, summary, authors: [], tags: [], status: null, created: null, updated: null,
+    };
+
+    // The marks must also exist in the editor, which rejects ones it does not know.
+    const schema = getSchema([StarterKit, CiteMark, InlineMathMark, TermMark]);
+    const doc = schema.nodeFromJSON(astToProseMirror(ast));
+    doc.check();
+
+    const xml = proseMirrorToXml(doc.toJSON(), meta);
+    expect(xml).toContain(`>Before ${expected} after</paragraph>`);
+    expect(xml).toContain(`Sum ${expected}`);
+  });
+
+  it('keeps the text of content it does not know', () => {
+    const ast = structuredClone(ISTIO_AST);
+    ast.summary = null;
+    ast.sections = [
+      { type: 'section', id: 's', heading: 'H', children: [{ type: 'paragraph', id: 'p', children: [{ type: 'new', text: 'x' } as unknown as Inline] }] },
+    ];
+    expect(JSON.stringify(astToProseMirror(ast))).toContain('{"type":"text","text":"x"}');
   });
 });
 

@@ -464,7 +464,7 @@ function wholeWordMatches(text: string, pattern: RegExp): Array<{ index: number;
 }
 
 const UNLINKED_BLOCKS = new Set(['codeBlock', 'mermaidFigure', 'chart', 'heading', 'definition']);
-const UNLINKED_MARKS = new Set(['term', 'code', 'link']);
+const UNLINKED_MARKS = new Set(['term', 'code', 'inlineMath', 'link']);
 
 /** Links occurrences of defined terms across the prose, without changing the document. */
 function glossaryDecorations(

@@ -7,6 +7,8 @@ defmodule Alexandria.Notifications do
 
   import Ecto.Query
 
+  require Logger
+
   alias Alexandria.Accounts.User
   alias Alexandria.Documents.{Document, DocumentCollaborator, Notification}
   alias Alexandria.Repo
@@ -149,13 +151,23 @@ defmodule Alexandria.Notifications do
           {:ok, _} = Application.ensure_all_started(:ssl)
           body = Jason.encode!(payload)
           req = {String.to_charlist(url), [{~c"content-type", ~c"application/json"}], ~c"application/json", body}
-          :httpc.request(:post, req, [{:timeout, 4_000}, {:connect_timeout, 2_000}], [])
+
+          case :httpc.request(:post, req, [{:timeout, 4_000}, {:connect_timeout, 2_000}], []) do
+            {:ok, {{_, status, _}, _, _}} when status in 200..299 -> :ok
+            {:ok, {{_, status, _}, _, _}} -> log_webhook_failure(url, "HTTP #{status}")
+            {:error, reason} -> log_webhook_failure(url, inspect(reason))
+          end
         rescue
-          _ -> :ok
+          error -> log_webhook_failure(url, Exception.message(error))
         catch
-          _, _ -> :ok
+          kind, reason -> log_webhook_failure(url, inspect({kind, reason}))
         end
       end)
     end
+  end
+
+  # Only the host: webhook URLs often carry a secret in their path.
+  defp log_webhook_failure(url, reason) do
+    Logger.warning("Webhook to #{URI.parse(url).host} failed: #{reason}")
   end
 end

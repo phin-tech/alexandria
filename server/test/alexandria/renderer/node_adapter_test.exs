@@ -19,16 +19,11 @@ defmodule Alexandria.Renderer.NodeAdapterTest do
              NodeAdapter.render(ast, nil, node_bin: "/nonexistent/node")
   end
 
-  test "renders real HTML when renderer/dist/cli.js is built" do
-    if File.regular?(@renderer_cli) do
-      xml = File.read!(@example_xml)
-      assert {:ok, %{ast: ast}} = Validator.validate(xml)
-      assert {:ok, html} = NodeAdapter.render(ast, nil, cli_path: @renderer_cli, asset_base_url: "/assets/")
-      assert html =~ "Istio Migration Proposal"
-      assert html =~ "<html" or html =~ "<article"
-    else
-      # Renderer not built yet; test passes gracefully
-      assert true
-    end
+  @tag skip: if(File.regular?(@renderer_cli), do: false, else: "renderer/dist/cli.js is not built")
+  test "renders real HTML with the built renderer" do
+    assert {:ok, %{ast: ast}} = @example_xml |> File.read!() |> Validator.validate()
+    assert {:ok, html} = NodeAdapter.render(ast, nil, cli_path: @renderer_cli, asset_base_url: "/assets/")
+    assert html =~ "Istio Migration Proposal"
+    assert html =~ "<html" or html =~ "<article"
   end
 end

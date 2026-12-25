@@ -460,16 +460,5 @@ defmodule AlexandriaWeb.ShareController do
     """
   end
 
-  defp esc(nil), do: ""
-
-  defp esc(str) when is_binary(str) do
-    str
-    |> String.replace("&", "&amp;")
-    |> String.replace("<", "&lt;")
-    |> String.replace(">", "&gt;")
-    |> String.replace("\"", "&quot;")
-    |> String.replace("'", "&#39;")
-  end
-
-  defp esc(other), do: esc(to_string(other))
+  defp esc(value), do: value |> to_string() |> Plug.HTML.html_escape()
 end

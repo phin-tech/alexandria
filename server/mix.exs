@@ -43,7 +43,8 @@ defmodule Alexandria.MixProject do
       {:mdex, "~> 0.15"},
       {:yaml_elixir, "~> 2.13"},
       {:req_llm, "~> 1.33"},
-      {:hammer, "~> 7.6"}
+      {:hammer, "~> 7.6"},
+      {:lazy_html, "~> 0.1.0", only: :test}
     ]
   end
 

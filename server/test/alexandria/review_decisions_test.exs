@@ -210,7 +210,7 @@ defmodule Alexandria.ReviewDecisionsTest do
       ref = Process.monitor(pid)
       Process.exit(pid, :kill)
       assert_receive {:DOWN, ^ref, _, _, _}
-      Process.sleep(50)
+      Alexandria.Eventually.wait_until(fn -> Registry.lookup(Alexandria.YDocRegistry, doc.id) == [] end)
       assert {:ok, %{stale?: true, base_version: 2}} = YDoc.draft_status(fresh(doc))
     end
 

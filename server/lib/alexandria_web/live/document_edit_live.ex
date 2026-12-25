@@ -41,47 +41,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
           versions = Documents.list_versions(doc)
           {:ok, ReportComponents.assign_report(socket, doc, version, versions, role)}
         else
-          ast = load_ast(doc, version)
-          pub_id = Documents.public_id(doc)
-          annotations = serialized_annotations(doc, user)
-          global_glossary = Glossary.approved_for_document(doc) |> Glossary.to_editor_entries()
-
-          user_payload =
-            if user do
-              %{id: user.id, name: user.name || user.email}
-            else
-              %{id: "anon", name: "Viewer"}
-            end
-
-          config = %{
-            docId: doc.id,
-            pubId: pub_id,
-            role: Documents.role_name(role),
-            user: user_payload,
-            socketUrl: "/collab",
-            version: if(version, do: version.version, else: doc.latest_version),
-            initialAst: ast,
-            annotations: annotations,
-            globalGlossary: global_glossary,
-            useGlobalGlossary: doc.use_global_glossary != false,
-            backUrl: ~p"/",
-            manageUrl: ~p"/documents/#{pub_id}/manage",
-            draft: draft_payload(doc)
-          }
-
-          {:ok,
-           socket
-           |> assign(:load_editor, true)
-           |> assign(:html_report?, false)
-           |> assign(:page_title, doc.title)
-           |> assign(:doc, doc)
-           |> assign(:pub_id, pub_id)
-           |> assign(:topic, topic)
-           |> assign(:version, version)
-           |> assign(:role, role)
-           |> assign(:role_name, Documents.role_name(role))
-           |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
-           |> assign(:editor_config_json, Jason.encode!(config))}
+          {:ok, assign_editor(socket, doc, version, role)}
         end
 
       {:error, :unauthorized} ->
@@ -102,6 +62,43 @@ defmodule AlexandriaWeb.DocumentEditLive do
          |> put_flash(:error, "Document not found.")
          |> redirect(to: ~p"/")}
     end
+  end
+
+  defp assign_editor(socket, doc, version, role) do
+    user = socket.assigns[:current_user]
+
+    socket
+    |> assign(:load_editor, true)
+    |> assign(:html_report?, false)
+    |> assign(:page_title, doc.title)
+    |> assign(:doc, doc)
+    |> assign(:pub_id, Documents.public_id(doc))
+    |> assign(:topic, YDoc.topic(doc))
+    |> assign(:version, version)
+    |> assign(:role, role)
+    |> assign(:role_name, Documents.role_name(role))
+    |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
+    |> assign(:editor_config_json, Jason.encode!(editor_config(doc, version, role, user)))
+  end
+
+  defp editor_config(doc, version, role, user) do
+    pub_id = Documents.public_id(doc)
+
+    %{
+      docId: doc.id,
+      pubId: pub_id,
+      role: Documents.role_name(role),
+      user: if(user, do: %{id: user.id, name: user.name || user.email}, else: %{id: "anon", name: "Viewer"}),
+      socketUrl: "/collab",
+      version: if(version, do: version.version, else: doc.latest_version),
+      initialAst: load_ast(doc, version),
+      annotations: serialized_annotations(doc, user),
+      globalGlossary: Glossary.approved_for_document(doc) |> Glossary.to_editor_entries(),
+      useGlobalGlossary: doc.use_global_glossary != false,
+      backUrl: ~p"/",
+      manageUrl: ~p"/documents/#{pub_id}/manage",
+      draft: draft_payload(doc)
+    }
   end
 
   # ---------------------------------------------------------------------------
@@ -189,22 +186,10 @@ defmodule AlexandriaWeb.DocumentEditLive do
         # Re-read doc.review_mode so toggles in Manage take effect immediately
         fresh_doc = Documents.get_document(doc.id) || doc
 
-        ann =
-          if fresh_doc.review_mode != "review" and socket.assigns.role in [:author, :editor] and
-               ann.kind in ["definition", "revision"] do
-            case Annotations.review(user, fresh_doc, ann, %{"status" => "accepted"}) do
-              {:ok, accepted} -> accepted
-              _ -> ann
-            end
-          else
-            ann
-          end
+        can_edit? = socket.assigns.role in [:author, :editor]
+        ann = if can_edit?, do: accept_in_direct_mode(ann, user, fresh_doc), else: ann
 
-        if params["save_global"] == true and ann.kind == "definition" and
-             ann.status in ["accepted", "revised"] and
-             socket.assigns.role in [:author, :editor] do
-          _ = Glossary.promote_annotation(user, fresh_doc, ann)
-        end
+        if can_edit? and params["save_global"] == true, do: promote_if_settled(ann, user, fresh_doc)
 
         ann = Alexandria.Repo.preload(ann, [:author, :reviewer])
         broadcast_annotations(socket.assigns.topic, doc.id)
@@ -266,10 +251,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
 
         case Annotations.review(user, doc, ann, attrs) do
           {:ok, updated} ->
-            if params["promote_global"] == true and updated.kind == "definition" and
-                 updated.status in ["accepted", "revised"] do
-              _ = Glossary.promote_annotation(user, doc, updated)
-            end
+            if params["promote_global"] == true, do: promote_if_settled(updated, user, doc)
 
             updated = Alexandria.Repo.preload(updated, [:author, :reviewer])
             broadcast_annotations(socket.assigns.topic, doc.id)
@@ -365,23 +347,7 @@ defmodule AlexandriaWeb.DocumentEditLive do
   # ---------------------------------------------------------------------------
 
   @impl true
-  def render(%{html_report?: true} = assigns) do
-    ~H"""
-    <ReportComponents.html_report_viewer
-      doc={@doc}
-      pub_id={@pub_id}
-      version={@version}
-      versions={@versions}
-      sandbox_url={@sandbox_url}
-      role_name={@role_name}
-      can_comment={@can_comment}
-      current_user={@current_user}
-      comments={@report_comments}
-      comments_open={@comments_open}
-      replying_id={@report_replying_id}
-    />
-    """
-  end
+  def render(%{html_report?: true} = assigns), do: ReportComponents.html_report_page(assigns)
 
   @impl true
   def render(assigns) do
@@ -411,6 +377,23 @@ defmodule AlexandriaWeb.DocumentEditLive do
   # ---------------------------------------------------------------------------
   # Helpers
   # ---------------------------------------------------------------------------
+
+  # Outside review mode an editor's own definitions and revisions need no approval.
+  defp accept_in_direct_mode(%{kind: kind} = ann, user, %{review_mode: mode} = doc)
+       when kind in ["definition", "revision"] and mode != "review" do
+    case Annotations.review(user, doc, ann, %{"status" => "accepted"}) do
+      {:ok, accepted} -> accepted
+      _ -> ann
+    end
+  end
+
+  defp accept_in_direct_mode(ann, _user, _doc), do: ann
+
+  defp promote_if_settled(%{kind: "definition", status: status} = ann, user, doc) when status in ["accepted", "revised"] do
+    Glossary.promote_annotation(user, doc, ann)
+  end
+
+  defp promote_if_settled(_ann, _user, _doc), do: :ok
 
   defp load_ast(doc, nil) do
     %{

@@ -147,6 +147,22 @@ export function inlinesToPM(inlines: Inline[] | null | undefined, activeMarks: P
         });
         break;
       }
+      case 'math': {
+        if (node.text.length === 0) break;
+        // XSD <inline-math> holds only the LaTeX source, but can be inside <strong> or <em>.
+        out.push({
+          type: 'text',
+          text: node.text,
+          marks: [...activeMarks, { type: 'inlineMath' }],
+        });
+        break;
+      }
+      default: {
+        // A type error here means an inline type is not handled above. At run time,
+        // keep the words of one this version does not know.
+        const { text } = node satisfies never as { text?: unknown };
+        if (typeof text === 'string' && text) out.push({ type: 'text', text });
+      }
       case 'link': {
         if (node.text.length === 0) break;
         const linkMark: PMMark = {
@@ -221,10 +237,7 @@ function extractPlainText(inlines: Inline[] | null | undefined): string {
   if (!inlines) return '';
   return inlines
     .map((n) => {
-      if (n.type === 'text' || n.type === 'code' || n.type === 'link' || n.type === 'cite' || n.type === 'term') {
-        return n.text;
-      }
-      return extractPlainText(n.children);
+      return 'children' in n ? extractPlainText(n.children) : n.text;
     })
     .join('');
 }
@@ -498,7 +511,7 @@ function pmInlinesToXml(nodes: JSONContent[] | undefined): string {
       // Preserve `code` exclusively if present (XSD <inline-code> allows no nested elements)
       // and filter out unsafe link marks / empty cite refs up front.
       const rawMarks = (node.marks ?? []).filter((m) => {
-        if (!['bold', 'strong', 'italic', 'em', 'code', 'link', 'cite', 'term'].includes(m.type)) {
+        if (!['bold', 'strong', 'italic', 'em', 'code', 'inlineMath', 'link', 'cite', 'term'].includes(m.type)) {
           return false;
         }
         if (m.type === 'link' && !isSafeHref(String(m.attrs?.href ?? ''))) {
@@ -541,6 +554,7 @@ function markPriority(type: string): number {
     case 'em':
       return 4;
     case 'code':
+    case 'inlineMath':
       return 5;
     default:
       return 10;
@@ -605,6 +619,8 @@ function openMarkTag(mark: PMMark): string {
       return '<em>';
     case 'code':
       return '<inline-code>';
+    case 'inlineMath':
+      return '<inline-math>';
     case 'link': {
       const href = String(attrs.href ?? '');
       const title =
@@ -637,6 +653,8 @@ function closeMarkTag(mark: PMMark): string {
       return '</em>';
     case 'code':
       return '</inline-code>';
+    case 'inlineMath':
+      return '</inline-math>';
     case 'link':
       return isSafeHref(String(mark.attrs?.href ?? '')) ? '</link>' : '';
     case 'cite':

@@ -17,39 +17,19 @@ defmodule AlexandriaWeb.DocumentManageLive do
 
     case Documents.authorize_read(user, id) do
       {:ok, doc} ->
-        versions = Documents.list_versions(doc)
-        version = Documents.get_version(doc, ver_param)
+        case Documents.get_version(doc, ver_param) do
+          nil ->
+            {:ok,
+             socket
+             |> put_flash(:error, "Version not found.")
+             |> redirect(to: ~p"/documents/#{Documents.public_id(doc)}/manage")}
 
-        if is_nil(version) do
-          {:ok,
-           socket
-           |> put_flash(:error, "Version not found.")
-           |> redirect(to: ~p"/documents/#{Documents.public_id(doc)}/manage")}
-        else
-          role = Documents.role_for(user, doc)
-
-          {:ok,
-           socket
-           |> assign(:page_title, "Manage · #{version.title}")
-           |> assign(:doc, doc)
-           |> assign(:version, version)
-           |> assign(:versions, versions)
-           |> assign(:role, role)
-           |> assign(:role_name, Documents.role_name(role))
-           |> assign(:can_manage, role == :author)
-           |> assign(:can_edit, role in [:author, :editor])
-           |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
-           |> assign(:collaborators, load_collaborators(doc, role))
-           |> assign(:share_links, if(role == :author, do: Documents.list_share_links(doc), else: []))
-           |> assign(:pending_invites, if(role == :author, do: Documents.list_invites(doc), else: []))
-           |> assign(:new_share_url, nil)
-           |> assign(:new_invite_url, nil)
-           |> assign(:backlinks, Documents.find_backlinks(user, doc))
-           |> assign(:subpages, Documents.list_subpages(user, doc))
-           |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
-           |> assign(:candidate_parents, if(role == :author, do: Documents.list_accessible(user) |> Enum.reject(&(&1.id == doc.id or &1.parent_document_id == doc.id)), else: []))
-           |> assign(:open_count, Annotations.count_open(doc))
-           |> assign(:incorporatable_count, Annotations.count_incorporatable(doc))}
+          version ->
+            {:ok,
+             socket
+             |> assign(:via_uuid, is_binary(doc.slug) and doc.slug != "" and id != doc.slug)
+             |> assign_document(doc, version, user)
+             |> assign_author_data(doc, user)}
         end
 
       {:error, :forbidden} ->
@@ -64,6 +44,44 @@ defmodule AlexandriaWeb.DocumentManageLive do
          |> put_flash(:error, "Document not found.")
          |> redirect(to: ~p"/")}
     end
+  end
+
+  defp assign_document(socket, doc, version, user) do
+    role = Documents.role_for(user, doc)
+
+    socket
+    |> assign(:page_title, "Manage · #{version.title}")
+    |> assign(:doc, doc)
+    |> assign(:version, version)
+    |> assign(:versions, Documents.list_versions(doc))
+    |> assign(:role, role)
+    |> assign(:role_name, Documents.role_name(role))
+    |> assign(:can_manage, role == :author)
+    |> assign(:can_edit, role in [:author, :editor])
+    |> assign(:backlinks, Documents.find_backlinks(user, doc))
+    |> assign(:subpages, Documents.list_subpages(user, doc))
+    |> assign(:tabs, Documents.list_sibling_tabs(user, doc))
+    |> assign(:open_count, Annotations.count_open(doc))
+    |> assign(:incorporatable_count, Annotations.count_incorporatable(doc))
+  end
+
+  # Links, invites and possible parents are only loaded for the author.
+  defp assign_author_data(socket, doc, user) do
+    author? = socket.assigns.can_manage
+
+    socket
+    |> assign(:new_share_url, nil)
+    |> assign(:new_invite_url, nil)
+    |> assign(:collaborators, load_collaborators(doc, socket.assigns.role))
+    |> assign(:share_links, if(author?, do: Documents.list_share_links(doc), else: []))
+    |> assign(:pending_invites, if(author?, do: Documents.list_invites(doc), else: []))
+    |> assign(:candidate_parents, if(author?, do: candidate_parents(doc, user), else: []))
+  end
+
+  defp candidate_parents(doc, user) do
+    user
+    |> Documents.list_accessible()
+    |> Enum.reject(&(&1.id == doc.id or &1.parent_document_id == doc.id))
   end
 
   @impl true

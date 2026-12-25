@@ -391,23 +391,7 @@ defmodule AlexandriaWeb.DocumentLive do
   def handle_info(_msg, socket), do: {:noreply, socket}
 
   @impl true
-  def render(%{html_report?: true} = assigns) do
-    ~H"""
-    <ReportComponents.html_report_viewer
-      doc={@doc}
-      pub_id={@pub_id}
-      version={@version}
-      versions={@versions}
-      sandbox_url={@sandbox_url}
-      role_name={@role_name}
-      can_comment={@can_comment}
-      current_user={@current_user}
-      comments={@report_comments}
-      comments_open={@comments_open}
-      replying_id={@report_replying_id}
-    />
-    """
-  end
+  def render(%{html_report?: true} = assigns), do: ReportComponents.html_report_page(assigns)
 
   @impl true
   def render(assigns) do

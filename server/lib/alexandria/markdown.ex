@@ -728,7 +728,7 @@ defmodule Alexandria.Markdown do
   end
 
   defp consume_leading_h1([%MDEx.Heading{level: 1, nodes: children} | rest], fm_title) do
-    heading_text = children |> inlines_from_mdex() |> inline_to_plain_text()
+    heading_text = children |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
 
     cond do
       is_nil(fm_title) and heading_text != "" ->
@@ -754,7 +754,7 @@ defmodule Alexandria.Markdown do
       Enum.reduce(nodes, {[], [], state}, fn node, {stack, top, st} ->
         case node do
           %MDEx.Heading{level: level, nodes: children} ->
-            heading_text = children |> inlines_from_mdex() |> inline_to_plain_text()
+            heading_text = children |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
             heading_text = if heading_text == "", do: "Section", else: heading_text
             {sec_id, st} = unique_heading_id(heading_text, st)
             st = inc_node(st)
@@ -928,7 +928,7 @@ defmodule Alexandria.Markdown do
           cells
           |> Enum.with_index()
           |> Enum.map(fn {%MDEx.TableCell{nodes: cell_nodes}, idx} ->
-            label = cell_nodes |> inlines_from_mdex() |> inline_to_plain_text()
+            label = cell_nodes |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
             align = align_to_string(Enum.at(aligns || [], idx, :left))
             %{"label" => label, "align" => align}
           end)
@@ -1044,7 +1044,7 @@ defmodule Alexandria.Markdown do
         end
 
       {:image, %MDEx.Image{url: url, title: title, nodes: alt_nodes}}, {acc, st} ->
-        alt = alt_nodes |> inlines_from_mdex() |> inline_to_plain_text()
+        alt = alt_nodes |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
         title_clean = blank_to_nil(title)
         url_clean = blank_to_nil(url)
         {id, st} = next_id("fig", st)
@@ -1174,7 +1174,7 @@ defmodule Alexandria.Markdown do
       ref_id = footnote_ref_id(name)
       paragraphs = extract_paragraphs(children)
       flat_inlines = List.flatten(paragraphs)
-      note_text = inline_to_plain_text(flat_inlines)
+      note_text = Alexandria.InlineText.to_plain(flat_inlines)
 
       url =
         Enum.find_value(flat_inlines, fn
@@ -1247,7 +1247,7 @@ defmodule Alexandria.Markdown do
   end
 
   defp inline_from_mdex(%MDEx.Link{url: url, title: title, nodes: children}) do
-    label = children |> inlines_from_mdex() |> inline_to_plain_text()
+    label = children |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
     url_clean = blank_to_nil(url)
     display = if label == "", do: url_clean || "", else: label
 
@@ -1272,7 +1272,7 @@ defmodule Alexandria.Markdown do
   end
 
   defp inline_from_mdex(%MDEx.Image{nodes: alt_nodes}) do
-    alt = alt_nodes |> inlines_from_mdex() |> inline_to_plain_text()
+    alt = alt_nodes |> inlines_from_mdex() |> Alexandria.InlineText.to_plain()
     if alt == "", do: [], else: [%{"type" => "text", "text" => alt}]
   end
 
@@ -1299,22 +1299,6 @@ defmodule Alexandria.Markdown do
         [node | acc]
     end)
     |> Enum.reverse()
-  end
-
-  defp inline_to_plain_text(inlines) do
-    inlines
-    |> Enum.map(fn
-      %{"type" => "text", "text" => t} -> t
-      %{"type" => "code", "text" => t} -> t
-      %{"type" => "link", "text" => t} -> t
-      %{"type" => "cite", "text" => t} -> t
-      %{"type" => "term", "text" => t} -> t
-      %{"children" => c} -> inline_to_plain_text(c)
-      _ -> ""
-    end)
-    |> Enum.join("")
-    |> String.replace(~r/\s+/u, " ")
-    |> String.trim()
   end
 
   # ---------------------------------------------------------------------------

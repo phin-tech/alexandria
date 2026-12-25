@@ -37,25 +37,8 @@ defmodule AlexandriaWeb.API.DocumentController do
           manifest: manifest
         })
 
-      {:error, %Ecto.Changeset{} = changeset} ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{error: "validation_failed", errors: Presenters.changeset_errors(changeset)})
-
-      {:error, errors} when is_list(errors) ->
-        conn
-        |> put_status(:unprocessable_entity)
-        |> json(%{error: "validation_failed", errors: errors})
-
-      {:error, {:render_failed, reason}} ->
-        conn
-        |> put_status(:internal_server_error)
-        |> json(%{error: "render_failed", message: format_render_error(reason)})
-
       {:error, reason} ->
-        conn
-        |> put_status(:internal_server_error)
-        |> json(%{error: "publish_failed", message: inspect(reason)})
+        publish_error(conn, reason)
     end
   end
 
@@ -393,30 +376,8 @@ defmodule AlexandriaWeb.API.DocumentController do
               manifest: manifest
             })
 
-          {:error, :version_conflict} ->
-            conn
-            |> put_status(:conflict)
-            |> json(%{error: "version_conflict", message: "Another version was published concurrently; retry"})
-
-          {:error, %Ecto.Changeset{} = changeset} ->
-            conn
-            |> put_status(:unprocessable_entity)
-            |> json(%{error: "validation_failed", errors: Presenters.changeset_errors(changeset)})
-
-          {:error, errors} when is_list(errors) ->
-            conn
-            |> put_status(:unprocessable_entity)
-            |> json(%{error: "validation_failed", errors: errors})
-
-          {:error, {:render_failed, reason}} ->
-            conn
-            |> put_status(:internal_server_error)
-            |> json(%{error: "render_failed", message: format_render_error(reason)})
-
           {:error, reason} ->
-            conn
-            |> put_status(:internal_server_error)
-            |> json(%{error: "publish_failed", message: inspect(reason)})
+            publish_error(conn, reason)
         end
 
       {:error, :not_found} ->
@@ -644,71 +605,14 @@ defmodule AlexandriaWeb.API.DocumentController do
     with {:ok, ast_json} <- Documents.read_artifact(version.ast_key),
          {:ok, ast} <- Jason.decode(ast_json),
          {:ok, manifest_json} <- Documents.read_artifact(version.manifest_key),
-         {:ok, manifest} <- Jason.decode(manifest_json) do
-      pub_id = Documents.public_id(doc)
-      asset_base_url = "/api/v1/documents/#{doc.id}/versions/#{version.version}/assets/"
-      prov = version.provenance || %{}
-      prov_label = prov["agent"] || prov["harness"]
-
-      reader_header = %{
-        "back_url" => "/documents/#{pub_id}",
-        "annotations_url" => "/documents/#{pub_id}#annotations",
-        "version" => version.version,
-        "visibility" => doc.visibility,
-        "status" => version.status,
-        "annotations_count" => Annotations.count_open(doc),
-        "provenance_label" => prov_label
-      }
-
-      inline_annotations =
-        doc
-        |> Annotations.list(%{})
-        |> then(&Documents.redact_for(conn.assigns[:current_user], &1))
-        |> Enum.reject(&(&1.status == "rejected" or not is_nil(&1.parent_id)))
-        |> Enum.map(fn ann ->
-          origin = ann.origin || %{}
-
-          %{
-            "id" => ann.id,
-            "node_id" => ann.node_id,
-            "kind" => ann.kind,
-            "status" => ann.status,
-            "term" => ann.resolution_term || ann.term,
-            "title" => ann.resolution_title || ann.title,
-            "body" => ann.resolution_body || ann.body,
-            "anchor_quote" => ann.anchor_quote,
-            "author_label" => Annotations.author_label(ann),
-            "origin_label" => if(origin["agent"], do: nil, else: origin["harness"]),
-            "incorporated_version" => ann.incorporated_version,
-            "created_at" => if(ann.inserted_at, do: DateTime.to_iso8601(ann.inserted_at), else: nil)
-          }
-        end)
-
-      global_glossary =
-        doc
-        |> Alexandria.Glossary.approved_for_document()
-        |> Alexandria.Glossary.to_renderer_entries()
-
-      case Renderer.render(ast, manifest,
-             asset_base_url: asset_base_url,
-             interactive: false,
-             reader_header: reader_header,
-             annotations: inline_annotations,
-             global_glossary: global_glossary
-           ) do
-        {:ok, html} ->
-          conn
-          |> put_resp_header("content-security-policy", @rendered_csp)
-          |> put_resp_header("x-content-type-options", "nosniff")
-          |> put_resp_header("referrer-policy", "no-referrer")
-          |> put_resp_header("content-type", "text/html; charset=utf-8")
-          |> send_resp(:ok, html)
-
-        {:error, reason} ->
-          conn
-          |> put_status(:internal_server_error)
-          |> json(%{error: "render_failed", message: format_render_error(reason)})
-      end
+         {:ok, manifest} <- Jason.decode(manifest_json),
+         {:ok, html} <- render_reader(ast, manifest, doc, version, conn.assigns[:current_user]) do
+      conn
+      |> put_resp_header("content-security-policy", @rendered_csp)
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> put_resp_header("content-type", "text/html; charset=utf-8")
+      |> send_resp(:ok, html)
     else
       {:error, :not_found} ->
         not_found(conn, "Artifact not found in storage")
@@ -716,8 +620,59 @@ defmodule AlexandriaWeb.API.DocumentController do
       {:error, reason} ->
         conn
         |> put_status(:internal_server_error)
-        |> json(%{error: "render_failed", message: inspect(reason)})
+        |> json(%{error: "render_failed", message: format_render_error(reason)})
     end
+  end
+
+  defp render_reader(ast, manifest, doc, version, viewer) do
+    Renderer.render(ast, manifest,
+      asset_base_url: "/api/v1/documents/#{doc.id}/versions/#{version.version}/assets/",
+      interactive: false,
+      reader_header: reader_header(doc, version),
+      annotations: reader_annotations(doc, viewer),
+      global_glossary: doc |> Alexandria.Glossary.approved_for_document() |> Alexandria.Glossary.to_renderer_entries()
+    )
+  end
+
+  defp reader_header(doc, version) do
+    pub_id = Documents.public_id(doc)
+    prov = version.provenance || %{}
+
+    %{
+      "back_url" => "/documents/#{pub_id}",
+      "annotations_url" => "/documents/#{pub_id}#annotations",
+      "version" => version.version,
+      "visibility" => doc.visibility,
+      "status" => version.status,
+      "annotations_count" => Annotations.count_open(doc),
+      "provenance_label" => prov["agent"] || prov["harness"]
+    }
+  end
+
+  defp reader_annotations(doc, viewer) do
+    viewer
+    |> Documents.redact_for(Annotations.list(doc, %{}))
+    |> Enum.reject(&(&1.status == "rejected" or not is_nil(&1.parent_id)))
+    |> Enum.map(&reader_annotation/1)
+  end
+
+  defp reader_annotation(ann) do
+    origin = ann.origin || %{}
+
+    %{
+      "id" => ann.id,
+      "node_id" => ann.node_id,
+      "kind" => ann.kind,
+      "status" => ann.status,
+      "term" => ann.resolution_term || ann.term,
+      "title" => ann.resolution_title || ann.title,
+      "body" => ann.resolution_body || ann.body,
+      "anchor_quote" => ann.anchor_quote,
+      "author_label" => Annotations.author_label(ann),
+      "origin_label" => if(origin["agent"], do: nil, else: origin["harness"]),
+      "incorporated_version" => ann.incorporated_version,
+      "created_at" => if(ann.inserted_at, do: DateTime.to_iso8601(ann.inserted_at), else: nil)
+    }
   end
 
   def manifest(conn, %{"id" => id, "version" => ver}) do
@@ -860,17 +815,8 @@ defmodule AlexandriaWeb.API.DocumentController do
     else
       with_readable_document(conn, id, fn doc ->
         case Documents.get_version(doc, "latest") do
-          nil ->
-            serve_doc_upload(conn, doc, name)
-
-          version ->
-            case Documents.get_asset(version, name) do
-              nil ->
-                serve_doc_upload(conn, doc, name)
-
-              asset ->
-                serve_artifact(conn, asset.storage_key, asset.content_type, asset_headers(asset.content_type))
-            end
+          nil -> serve_doc_upload(conn, doc, name)
+          version -> send_version_asset(conn, doc, version, name)
         end
       end)
     end
@@ -1020,26 +966,9 @@ defmodule AlexandriaWeb.API.DocumentController do
   end
 
   defp normalize_publish_params(params) do
-    xml =
-      case params["xml"] do
-        %Plug.Upload{path: path} -> File.read!(path)
-        str when is_binary(str) -> str
-        other -> other
-      end
-
-    html =
-      case params["html"] do
-        %Plug.Upload{path: path} -> File.read!(path)
-        str when is_binary(str) -> str
-        other -> other
-      end
-
-    markdown =
-      case params["markdown"] do
-        %Plug.Upload{path: path} -> File.read!(path)
-        str when is_binary(str) -> str
-        other -> other
-      end
+    xml = read_upload(params["xml"])
+    html = read_upload(params["html"])
+    markdown = read_upload(params["markdown"])
 
     assets =
       case params["assets"] do
@@ -1074,6 +1003,37 @@ defmodule AlexandriaWeb.API.DocumentController do
       "context" => params["context"],
       "assets" => assets
     }
+  end
+
+  defp read_upload(%Plug.Upload{path: path}), do: File.read!(path)
+  defp read_upload(other), do: other
+
+  defp publish_error(conn, :version_conflict) do
+    conn
+    |> put_status(:conflict)
+    |> json(%{error: "version_conflict", message: "Another version was published concurrently; retry"})
+  end
+
+  defp publish_error(conn, %Ecto.Changeset{} = changeset) do
+    publish_error(conn, Presenters.changeset_errors(changeset))
+  end
+
+  defp publish_error(conn, {:render_failed, reason}) do
+    conn
+    |> put_status(:internal_server_error)
+    |> json(%{error: "render_failed", message: format_render_error(reason)})
+  end
+
+  defp publish_error(conn, errors) when is_list(errors) or is_map(errors) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{error: "validation_failed", errors: errors})
+  end
+
+  defp publish_error(conn, reason) do
+    conn
+    |> put_status(:internal_server_error)
+    |> json(%{error: "publish_failed", message: inspect(reason)})
   end
 
   defp format_render_error({:renderer_exit, status, stderr}),

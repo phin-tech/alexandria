@@ -46,6 +46,21 @@ defmodule Alexandria.MCPServer.Tools do
     end
   end
 
+  @doc "Stores an agent's annotation and shows it in open editors. `extra` is added to the result."
+  def create_proposal(user, doc, attrs, forbidden_message, extra \\ %{}) do
+    case Annotations.create(user, doc, attrs) do
+      {:ok, ann} ->
+        Phoenix.PubSub.broadcast(Alexandria.PubSub, Alexandria.YDoc.topic(doc), {:annotations_updated, doc.id})
+        ok(Map.put(extra, "annotation", Presenters.annotation(ann)))
+
+      {:error, :forbidden} ->
+        err(%{"error" => "forbidden", "message" => forbidden_message})
+
+      {:error, %Ecto.Changeset{} = cs} ->
+        err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
+    end
+  end
+
   def with_readable_doc(frame, doc_id, fun) when is_binary(doc_id) and doc_id != "" do
     case Documents.authorize_read(current_user(frame), doc_id) do
       {:ok, doc} -> fun.(doc)
@@ -955,7 +970,6 @@ defmodule Alexandria.MCPServer.Tools do
     use Anubis.Server.Component, type: :tool, name: "alexandria_propose_suggestion"
 
     alias Alexandria.MCPServer.Tools
-    alias Alexandria.YDoc
 
     schema do
       field :document_id, :string, required: true, description: "Document UUID or slug"
@@ -990,22 +1004,7 @@ defmodule Alexandria.MCPServer.Tools do
             "origin" => %{"agent" => agent}
           }
 
-          case Annotations.create(user, doc, attrs) do
-            {:ok, ann} ->
-              Phoenix.PubSub.broadcast(
-                Alexandria.PubSub,
-                YDoc.topic(doc),
-                {:annotations_updated, doc.id}
-              )
-
-              Tools.ok(%{"annotation" => Presenters.annotation(ann)})
-
-            {:error, :forbidden} ->
-              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot propose suggestions"})
-
-            {:error, %Ecto.Changeset{} = cs} ->
-              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
-          end
+          Tools.create_proposal(user, doc, attrs, "Viewer role cannot propose suggestions")
         end)
 
       {:reply, resp, frame}
@@ -1168,7 +1167,6 @@ defmodule Alexandria.MCPServer.Tools do
     use Anubis.Server.Component, type: :tool, name: "alexandria_add_definition"
 
     alias Alexandria.MCPServer.Tools
-    alias Alexandria.YDoc
 
     schema do
       field :document_id, :string, required: true, description: "Document UUID or slug"
@@ -1198,22 +1196,7 @@ defmodule Alexandria.MCPServer.Tools do
             "origin" => %{"agent" => agent}
           }
 
-          case Annotations.create(user, doc, attrs) do
-            {:ok, ann} ->
-              Phoenix.PubSub.broadcast(
-                Alexandria.PubSub,
-                YDoc.topic(doc),
-                {:annotations_updated, doc.id}
-              )
-
-              Tools.ok(%{"annotation" => Presenters.annotation(ann), "approval_required" => true})
-
-            {:error, :forbidden} ->
-              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot add definitions"})
-
-            {:error, %Ecto.Changeset{} = cs} ->
-              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
-          end
+          Tools.create_proposal(user, doc, attrs, "Viewer role cannot add definitions", %{"approval_required" => true})
         end)
 
       {:reply, resp, frame}
@@ -1229,7 +1212,6 @@ defmodule Alexandria.MCPServer.Tools do
     use Anubis.Server.Component, type: :tool, name: "alexandria_add_footnote"
 
     alias Alexandria.MCPServer.Tools
-    alias Alexandria.YDoc
 
     schema do
       field :document_id, :string, required: true, description: "Document UUID or slug"
@@ -1257,17 +1239,7 @@ defmodule Alexandria.MCPServer.Tools do
             "origin" => %{"agent" => agent}
           }
 
-          case Annotations.create(user, doc, attrs) do
-            {:ok, ann} ->
-              Phoenix.PubSub.broadcast(Alexandria.PubSub, YDoc.topic(doc), {:annotations_updated, doc.id})
-              Tools.ok(%{"annotation" => Presenters.annotation(ann), "approval_required" => true})
-
-            {:error, :forbidden} ->
-              Tools.err(%{"error" => "forbidden", "message" => "Viewer role cannot add footnotes"})
-
-            {:error, %Ecto.Changeset{} = cs} ->
-              Tools.err(%{"error" => "validation_failed", "errors" => Presenters.changeset_errors(cs)})
-          end
+          Tools.create_proposal(user, doc, attrs, "Viewer role cannot add footnotes", %{"approval_required" => true})
         end)
 
       {:reply, resp, frame}
@@ -1367,22 +1339,7 @@ defmodule Alexandria.MCPServer.Tools do
           :bearer ->
             user = frame.assigns[:current_user]
 
-            {source_doc_id, can_auto_approve?} =
-              case Tools.get_arg(params, :document_id) do
-                nil ->
-                  {nil, user.is_admin == true}
-
-                id ->
-                  case Documents.authorize_read(user, id) do
-                    {:ok, d} ->
-                      {d.id, (Documents.can_edit?(user, d) and d.review_mode != "review") or user.is_admin == true}
-
-                    _ ->
-                      {nil, user.is_admin == true}
-                  end
-              end
-
-            status = if can_auto_approve?, do: "approved", else: "proposed"
+            {source_doc_id, status} = source_and_status(user, Tools.get_arg(params, :document_id))
 
             case Glossary.upsert_term(user, %{
                    "term" => Tools.get_arg(params, :term),
@@ -1405,6 +1362,18 @@ defmodule Alexandria.MCPServer.Tools do
         end
 
       {:reply, resp, frame}
+    end
+
+    # Editors of a direct-mode source document, and admins, need no approval.
+    defp source_and_status(user, document_id) do
+      doc =
+        case document_id && Documents.authorize_read(user, document_id) do
+          {:ok, doc} -> doc
+          _ -> nil
+        end
+
+      editor? = doc != nil and Documents.can_edit?(user, doc) and doc.review_mode != "review"
+      {doc && doc.id, if(editor? or user.is_admin == true, do: "approved", else: "proposed")}
     end
   end
 end

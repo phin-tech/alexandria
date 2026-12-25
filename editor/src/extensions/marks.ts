@@ -64,6 +64,29 @@ export const CiteMark = Mark.create<CiteOptions>({
   },
 });
 
+/**
+ * Inline LaTeX source corresponding to `<inline-math>` in XML v1.0. It can be
+ * bold or italic, but not part of a link, citation, term or code.
+ */
+export const InlineMathMark = Mark.create({
+  name: 'inlineMath',
+  inclusive: false,
+  code: true,
+  excludes: 'inlineMath code link cite term',
+
+  parseHTML() {
+    return [{ tag: 'span[data-inline-math]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'span',
+      mergeAttributes(HTMLAttributes, { 'data-inline-math': '', class: 'editor-inline-math' }),
+      0,
+    ];
+  },
+});
+
 export interface TermOptions {
   HTMLAttributes: Record<string, unknown>;
 }

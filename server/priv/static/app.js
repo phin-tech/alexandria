@@ -8,6 +8,70 @@
     return;
   }
 
+  // Calls the API as the signed-in browser user. Never rejects on a bad body.
+  const postAsUser = async (url, body, headers = {}) => {
+    const res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { ...headers, "x-csrf-token": csrfToken || "" },
+      body,
+    });
+    return { res, data: await res.json().catch(() => ({})) };
+  };
+
+  const publishNew = async (hook, xml) => {
+    const reply = await new Promise((resolve, reject) => {
+      hook.pushEvent("editor_publish_new", { xml }, (res) => {
+        if (res && res.ok) resolve(res);
+        else reject(new Error((res && res.error) || "Publish failed"));
+      });
+    });
+    window.location.href = reply.url;
+    return { version: reply.version, url: reply.url };
+  };
+
+  const publishDraft = async (pubId, xml, overwrite) => {
+    const doc = encodeURIComponent(pubId);
+    const { res, data } = await postAsUser(
+      `/api/v1/documents/${doc}/draft/publish_xml`,
+      JSON.stringify({ xml, provenance: { harness: "tiptap-yjs-editor" }, overwrite }),
+      { "content-type": "application/json" },
+    );
+    if (!res.ok) {
+      const details = Array.isArray(data.errors)
+        ? data.errors.map((e) => e.message).join("; ")
+        : data.message || data.error || `HTTP ${res.status}`;
+      throw new Error(details || "Publish failed");
+    }
+    const version = data.version?.version;
+    return { version, url: `/documents/${doc}/v/${version}` };
+  };
+
+  const uploadImage = async (pubId, file) => {
+    const form = new FormData();
+    form.append("file", file);
+    const { res, data } = await postAsUser(
+      `/api/v1/documents/${encodeURIComponent(pubId)}/uploads`,
+      form,
+    );
+    if (!res.ok) {
+      throw new Error(data.message || data.error || `Upload failed (${res.status})`);
+    }
+    return { name: data.name, url: data.url };
+  };
+
+  // Marks the commented passages inside a sandboxed report.
+  const sendHighlights = (el) => {
+    const frame = el.querySelector("[data-report-frame]");
+    if (!frame || !frame.contentWindow) return;
+    let quotes = [];
+    try {
+      const parsed = JSON.parse(el.dataset.anchors || "[]");
+      if (Array.isArray(parsed)) quotes = parsed;
+    } catch (_) {}
+    frame.contentWindow.postMessage({ type: "alexandria:highlight_all", quotes }, "*");
+  };
+
   const Hooks = {
     HtmlReportBridge: {
       mounted() {
@@ -16,24 +80,6 @@
         let pendingSelection = null;
 
         const getFrame = () => this.el.querySelector("[data-report-frame]");
-
-        const parseAnchors = () => {
-          try {
-            const parsed = JSON.parse(this.el.dataset.anchors || "[]");
-            return Array.isArray(parsed) ? parsed : [];
-          } catch (_) {
-            return [];
-          }
-        };
-
-        const sendHighlights = () => {
-          const frame = getFrame();
-          if (!frame || !frame.contentWindow) return;
-          frame.contentWindow.postMessage(
-            { type: "alexandria:highlight_all", quotes: parseAnchors() },
-            "*"
-          );
-        };
 
         const applyComposerQuote = (sel) => {
           const qInput = this.el.querySelector("[data-quote-input]");
@@ -74,7 +120,7 @@
           if (!data || typeof data !== "object") return;
 
           if (data.type === "alexandria:bridge_ready") {
-            sendHighlights();
+            sendHighlights(this.el);
           } else if (data.type === "alexandria:selection" && canComment) {
             const quote = typeof data.quote === "string" ? data.quote.trim().slice(0, 400) : "";
             const prefix = typeof data.prefix === "string" ? data.prefix.slice(0, 64) : "";
@@ -140,7 +186,7 @@
         window.addEventListener("message", onMessage);
         this.el.addEventListener("click", onClick);
         this.el.addEventListener("submit", onSubmit);
-        sendHighlights();
+        sendHighlights(this.el);
 
         this._cleanup = () => {
           window.removeEventListener("message", onMessage);
@@ -149,17 +195,7 @@
         };
       },
       updated() {
-        const frame = this.el.querySelector("[data-report-frame]");
-        if (!frame || !frame.contentWindow) return;
-        let quotes = [];
-        try {
-          const parsed = JSON.parse(this.el.dataset.anchors || "[]");
-          if (Array.isArray(parsed)) quotes = parsed;
-        } catch (_) {}
-        frame.contentWindow.postMessage(
-          { type: "alexandria:highlight_all", quotes },
-          "*"
-        );
+        sendHighlights(this.el);
       },
       destroyed() {
         this._cleanup?.();
@@ -333,47 +369,10 @@
             ...cfg,
             csrfToken: csrfToken || "",
             onResetDraft: (revision) => pushAsync("editor_reset_draft", { revision }),
-            onPublish: async (xml, overwrite) => {
-              if (cfg.createMode) {
-                const reply = await new Promise((resolve, reject) => {
-                  this.pushEvent("editor_publish_new", { xml }, (res) => {
-                    if (res && res.ok) resolve(res);
-                    else reject(new Error((res && res.error) || "Publish failed"));
-                  });
-                });
-                window.location.href = reply.url;
-                return { version: reply.version, url: reply.url };
-              }
-
-              const res = await fetch(
-                `/api/v1/documents/${encodeURIComponent(cfg.pubId)}/draft/publish_xml`,
-                {
-                  method: "POST",
-                  credentials: "same-origin",
-                  headers: {
-                    "content-type": "application/json",
-                    "x-csrf-token": csrfToken || "",
-                  },
-                  body: JSON.stringify({
-                    xml,
-                    provenance: { harness: "tiptap-yjs-editor" },
-                    overwrite: overwrite === true,
-                  }),
-                },
-              );
-              const data = await res.json().catch(() => ({}));
-              if (!res.ok) {
-                const details = Array.isArray(data.errors)
-                  ? data.errors.map((e) => e.message).join("; ")
-                  : data.message || data.error || `HTTP ${res.status}`;
-                throw new Error(details || "Publish failed");
-              }
-              const ver = data.version?.version;
-              return {
-                version: ver,
-                url: `/documents/${encodeURIComponent(cfg.pubId)}/v/${ver}`,
-              };
-            },
+            onPublish: (xml, overwrite) =>
+              cfg.createMode
+                ? publishNew(this, xml)
+                : publishDraft(cfg.pubId, xml, overwrite === true),
             onCreateAnnotation: (payload) =>
               pushAsync("editor_create_annotation", payload),
             onReviewAnnotation: (id, status, extra) =>
@@ -397,24 +396,7 @@
               ),
             onUploadImage: cfg.createMode
               ? undefined
-              : async (file) => {
-                  const form = new FormData();
-                  form.append("file", file);
-                  const res = await fetch(
-                    `/api/v1/documents/${encodeURIComponent(cfg.pubId)}/uploads`,
-                    {
-                      method: "POST",
-                      credentials: "same-origin",
-                      headers: { "x-csrf-token": csrfToken || "" },
-                      body: form,
-                    },
-                  );
-                  const data = await res.json().catch(() => ({}));
-                  if (!res.ok) {
-                    throw new Error(data.message || data.error || `Upload failed (${res.status})`);
-                  }
-                  return { name: data.name, url: data.url };
-                },
+              : (file) => uploadImage(cfg.pubId, file),
           });
         } catch (err) {
           console.error("TipTapEditor: failed to mount editor", err);

@@ -372,7 +372,7 @@ function collectGlossaryTerms(
   for (const ann of annotations) {
     if (ann.parent_id) continue;
     if (ann.kind !== 'definition') continue;
-    if (ann.status !== 'accepted' && ann.status !== 'revised') continue;
+    if (!isSettled(ann)) continue;
     const term = (ann.term ?? '').trim();
     if (term.length >= 2) {
       byLower.set(term.toLowerCase(), { term, ref: ann.id });
@@ -387,6 +387,115 @@ function isWordChar(ch: string | undefined): boolean {
   return /[a-zA-Z0-9_]/.test(ch);
 }
 
+interface Range {
+  from: number;
+  to: number;
+}
+
+const isSettled = (ann: AnnotationRecord) => ann.status === 'accepted' || ann.status === 'revised';
+
+/** The replacement text to show inline for a pending revision, if it has any. */
+function inlineSuggestion(ann: AnnotationRecord): string | null {
+  if (ann.kind !== 'revision' || (ann.status !== 'open' && ann.status !== 'revised')) return null;
+  const text = (ann.resolution_body ?? ann.body ?? '').trim();
+  // A request to the agent is not replacement text.
+  return text && !/^\s*@agent\b/i.test(text) ? text : null;
+}
+
+function suggestionWidget(pos: number, id: string, text: string, isActive: boolean): Decoration {
+  const display = text.length > 220 ? `${text.slice(0, 219)}…` : text;
+  return Decoration.widget(
+    pos,
+    () => {
+      const span = document.createElement('span');
+      span.className = isActive ? 'alexandria-redline-ins is-active' : 'alexandria-redline-ins';
+      span.setAttribute('data-annotation-id', id);
+      span.setAttribute('title', 'Proposed revision (click to review)');
+      span.setAttribute('contenteditable', 'false');
+      span.textContent = display;
+      return span;
+    },
+    { side: 1, key: `redline-${id}-${display.length}` },
+  );
+}
+
+function annotationDecorations(ann: AnnotationRecord, range: Range, isActive: boolean): Decoration[] {
+  if (ann.kind === 'definition' && isSettled(ann)) {
+    // Settled definitions live inline as glossary terms (with hover tooltips),
+    // not as amber comment highlights.
+    return [
+      Decoration.inline(range.from, range.to, {
+        class: isActive ? 'editor-term is-glossary-active' : 'editor-term',
+        'data-term-ref': ann.id,
+        'data-glossary-id': ann.id,
+      }),
+    ];
+  }
+
+  const suggestion = inlineSuggestion(ann);
+  const classes = [
+    'alexandria-comment-highlight',
+    `is-status-${ann.status || 'open'}`,
+    `is-kind-${ann.kind || 'comment'}`,
+  ];
+  if (isActive) classes.push('is-active');
+  if (suggestion) classes.push('alexandria-redline-del');
+
+  const highlight = Decoration.inline(range.from, range.to, {
+    class: classes.join(' '),
+    'data-annotation-id': ann.id,
+    'data-annotation-status': ann.status || 'open',
+  });
+  return suggestion
+    ? [highlight, suggestionWidget(range.to, ann.id, suggestion, isActive)]
+    : [highlight];
+}
+
+/** Matches of `pattern` in `text` that do not start or end inside a word. */
+function wholeWordMatches(text: string, pattern: RegExp): Array<{ index: number; text: string }> {
+  return Array.from(text.matchAll(pattern), (m) => ({ index: m.index, text: m[0] })).filter(
+    ({ index, text: found }) => {
+      const end = index + found.length;
+      const startsInWord = isWordChar(found[0]) && isWordChar(text[index - 1]);
+      const endsInWord = isWordChar(found[found.length - 1]) && isWordChar(text[end]);
+      return !startsInWord && !endsInWord;
+    },
+  );
+}
+
+const UNLINKED_BLOCKS = new Set(['codeBlock', 'mermaidFigure', 'chart', 'heading', 'definition']);
+const UNLINKED_MARKS = new Set(['term', 'code', 'link']);
+
+/** Links occurrences of defined terms across the prose, without changing the document. */
+function glossaryDecorations(
+  doc: EditorState['doc'],
+  terms: AutoGlossaryEntry[],
+  occupied: Range[],
+): Decoration[] {
+  if (terms.length === 0) return [];
+  const decos: Decoration[] = [];
+  const pattern = new RegExp(terms.map((t) => escapeRegex(t.term)).join('|'), 'gi');
+  const refByLower = new Map(terms.map((t) => [t.term.toLowerCase(), t.ref]));
+
+  doc.descendants((node, pos) => {
+    if (UNLINKED_BLOCKS.has(node.type.name)) return false;
+    if (!node.isText || !node.text) return true;
+    if (node.marks.some((m) => UNLINKED_MARKS.has(m.type.name))) return false;
+
+    for (const match of wholeWordMatches(node.text, pattern)) {
+      const from = pos + match.index;
+      const to = from + match.text.length;
+      const ref = refByLower.get(match.text.toLowerCase());
+      if (!ref || occupied.some((r) => from < r.to && to > r.from)) continue;
+      decos.push(
+        Decoration.inline(from, to, { class: 'editor-term editor-term-auto', 'data-term-ref': ref }),
+      );
+    }
+    return false;
+  });
+  return decos;
+}
+
 function buildDecorations(
   state: EditorState,
   annotations: AnnotationRecord[],
@@ -394,149 +503,19 @@ function buildDecorations(
   activeId: string | null,
 ): DecorationSet {
   const decos: Decoration[] = [];
-  const occupied: Array<{ from: number; to: number }> = [];
+  const occupied: Range[] = [];
 
   for (const ann of annotations) {
-    // Only render root threads as highlights (replies share parent's highlight)
-    if (ann.parent_id) continue;
-    // Skip rejected annotations from distracting the prose
-    if (ann.status === 'rejected') continue;
-
+    // Replies share their thread's highlight; rejected ones would only distract.
+    if (ann.parent_id || ann.status === 'rejected') continue;
     const range = resolveAnnotationRange(state, ann);
     if (!range) continue;
-
     occupied.push(range);
-
-    const isActive = ann.id === activeId;
-    const isSettledDefinition =
-      ann.kind === 'definition' && (ann.status === 'accepted' || ann.status === 'revised');
-
-    if (isSettledDefinition) {
-      // Settled definitions live inline as glossary terms (with hover tooltips),
-      // not as amber comment highlights.
-      decos.push(
-        Decoration.inline(range.from, range.to, {
-          class: isActive ? 'editor-term is-glossary-active' : 'editor-term',
-          'data-term-ref': ann.id,
-          'data-glossary-id': ann.id,
-        }),
-      );
-      continue;
-    }
-
-    const classes = [
-      'alexandria-comment-highlight',
-      `is-status-${ann.status || 'open'}`,
-      `is-kind-${ann.kind || 'comment'}`,
-    ];
-    if (isActive) classes.push('is-active');
-
-    const isRedline =
-      ann.kind === 'revision' && (ann.status === 'open' || ann.status === 'revised');
-    const proposedText = (ann.resolution_body ?? ann.body ?? '').trim();
-    const showInlineSuggestion =
-      isRedline && proposedText.length > 0 && !/^\s*@agent\b/i.test(proposedText);
-
-    if (showInlineSuggestion) {
-      classes.push('alexandria-redline-del');
-    }
-
-    decos.push(
-      Decoration.inline(range.from, range.to, {
-        class: classes.join(' '),
-        'data-annotation-id': ann.id,
-        'data-annotation-status': ann.status || 'open',
-      }),
-    );
-
-    if (showInlineSuggestion) {
-      const display = proposedText.length > 220 ? `${proposedText.slice(0, 219)}…` : proposedText;
-      const annId = ann.id;
-      decos.push(
-        Decoration.widget(
-          range.to,
-          () => {
-            const span = document.createElement('span');
-            span.className = isActive
-              ? 'alexandria-redline-ins is-active'
-              : 'alexandria-redline-ins';
-            span.setAttribute('data-annotation-id', annId);
-            span.setAttribute('title', 'Proposed revision (click to review)');
-            span.setAttribute('contenteditable', 'false');
-            span.textContent = display;
-            return span;
-          },
-          { side: 1, key: `redline-${annId}-${display.length}` },
-        ),
-      );
-    }
+    decos.push(...annotationDecorations(ann, range, ann.id === activeId));
   }
 
-  // Auto-link matching occurrences of defined terms across the prose (non-mutating Decorations)
   const terms = collectGlossaryTerms(state, annotations, globalGlossary);
-  if (terms.length > 0) {
-    const pattern = new RegExp(
-      terms.map((t) => escapeRegex(t.term)).join('|'),
-      'gi',
-    );
-    const refByLower = new Map(terms.map((t) => [t.term.toLowerCase(), t.ref]));
-    const skipBlocks = new Set(['codeBlock', 'mermaidFigure', 'chart', 'heading', 'definition']);
-
-    const overlapsOccupied = (from: number, to: number) =>
-      occupied.some((r) => from < r.to && to > r.from);
-
-    const walk = (node: EditorState['doc'], posOffset: number, skip: boolean) => {
-      if (skip) return;
-      if (node.isText && node.text) {
-        // Don't auto-link inside inline code, links, or existing explicit <term> marks
-        const hasSkipMark = node.marks.some(
-          (m) => m.type.name === 'term' || m.type.name === 'code' || m.type.name === 'link',
-        );
-        if (hasSkipMark) return;
-
-        pattern.lastIndex = 0;
-        let match: RegExpExecArray | null;
-        while ((match = pattern.exec(node.text)) !== null) {
-          const matchedText = match[0];
-          const startIdx = match.index;
-          const endIdx = startIdx + matchedText.length;
-
-          // Require word boundaries on outer edges
-          if (isWordChar(matchedText[0]) && isWordChar(node.text[startIdx - 1])) continue;
-          if (
-            isWordChar(matchedText[matchedText.length - 1]) &&
-            isWordChar(node.text[endIdx])
-          ) {
-            continue;
-          }
-
-          const from = posOffset + startIdx;
-          const to = posOffset + endIdx;
-          if (overlapsOccupied(from, to)) continue;
-
-          const ref = refByLower.get(matchedText.toLowerCase());
-          if (!ref) continue;
-
-          occupied.push({ from, to });
-          decos.push(
-            Decoration.inline(from, to, {
-              class: 'editor-term editor-term-auto',
-              'data-term-ref': ref,
-            }),
-          );
-        }
-        return;
-      }
-
-      if (skipBlocks.has(node.type.name)) return;
-      node.forEach((child, offset) => {
-        walk(child, posOffset + offset + (node.type.name === 'doc' ? 0 : 1), false);
-      });
-    };
-
-    walk(state.doc, 0, false);
-  }
-
+  decos.push(...glossaryDecorations(state.doc, terms, occupied));
   return DecorationSet.create(state.doc, decos);
 }
 

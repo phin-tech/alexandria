@@ -432,17 +432,8 @@ defmodule Alexandria.AI do
 
         ctx = ReqLLM.Context.new([ReqLLM.Context.system(system_msg), ReqLLM.Context.user(user_msg)])
         model = build_model(cfg)
-        info = provider_info(cfg.provider)
 
-        req_opts =
-          [tools: tools, temperature: 0.3, receive_timeout: @default_timeout_ms]
-          |> then(fn list ->
-            cond do
-              is_binary(cfg.api_key) and cfg.api_key != "" -> Keyword.put(list, :api_key, cfg.api_key)
-              info && not info.needs_key -> Keyword.put(list, :api_key, "local")
-              true -> list
-            end
-          end)
+        req_opts = put_api_key([tools: tools, temperature: 0.3, receive_timeout: @default_timeout_ms], cfg)
 
         case do_tool_rounds(model, ctx, req_opts, user, doc, ann, origin, @max_tool_rounds, [], false) do
           {:ok, writes, commented?, final_text} ->
@@ -506,9 +497,7 @@ defmodule Alexandria.AI do
         else
           {read_results, new_writes, new_commented?} =
             Enum.reduce(raw_calls, {[], writes, commented?}, fn tc, {r_acc, w_acc, c_acc} ->
-              mapped = ReqLLM.ToolCall.to_map(tc)
-              name = mapped["name"] || mapped[:name]
-              args = mapped["arguments"] || mapped[:arguments] || %{}
+              %{name: name, arguments: args} = tool_call(tc)
 
               case AgentTools.execute(name, args, user, doc, ann, origin) do
                 {:read, json} ->
@@ -541,76 +530,51 @@ defmodule Alexandria.AI do
   end
 
   defp call_req_llm(cfg, prompt, opts) do
-    model = build_model(cfg)
+    req_opts =
+      [temperature: 0.3, receive_timeout: @default_timeout_ms]
+      |> Keyword.merge(Keyword.take(opts, [:temperature, :system_prompt, :max_tokens, :tools]))
+      |> put_api_key(cfg)
+
+    with {:ok, response} <- ReqLLM.generate_text(build_model(cfg), prompt, req_opts) do
+      read_response(response, cfg)
+    end
+  end
+
+  # Local servers take any key, but the client insists on one.
+  defp put_api_key(opts, cfg) do
     info = provider_info(cfg.provider)
 
-    req_opts =
-      [
-        temperature: Keyword.get(opts, :temperature, 0.3),
-        receive_timeout: @default_timeout_ms
-      ]
-      |> then(fn list ->
-        cond do
-          is_binary(cfg.api_key) and cfg.api_key != "" -> Keyword.put(list, :api_key, cfg.api_key)
-          info && not info.needs_key -> Keyword.put(list, :api_key, "local")
-          true -> list
-        end
-      end)
-      |> then(fn list ->
-        case Keyword.get(opts, :system_prompt) do
-          sp when is_binary(sp) and sp != "" -> Keyword.put(list, :system_prompt, sp)
-          _ -> list
-        end
-      end)
-      |> then(fn list ->
-        case Keyword.get(opts, :max_tokens) do
-          nil -> list
-          n -> Keyword.put(list, :max_tokens, n)
-        end
-      end)
-      |> then(fn list ->
-        case Keyword.get(opts, :tools) do
-          tools when is_list(tools) and tools != [] -> Keyword.put(list, :tools, tools)
-          _ -> list
-        end
-      end)
-
-    case ReqLLM.generate_text(model, prompt, req_opts) do
-      {:ok, response} ->
-        tool_calls =
-          response
-          |> ReqLLM.Response.tool_calls()
-          |> Enum.map(&ReqLLM.ToolCall.to_map/1)
-          |> Enum.map(fn m ->
-            %{name: m["name"] || m[:name], arguments: m["arguments"] || m[:arguments] || %{}}
-          end)
-
-        text = ReqLLM.Response.text(response)
-
-        cond do
-          tool_calls != [] ->
-            {:ok, %{body: String.trim(text || ""), tool_calls: tool_calls, model: cfg.model, provider: cfg.provider, source: cfg.source}}
-
-          is_binary(text) and text != "" ->
-            {:ok, %{body: String.trim(text), tool_calls: [], model: cfg.model, provider: cfg.provider, source: cfg.source}}
-
-          true ->
-            # Reasoning/thinking models may exhaust max_tokens before emitting final text.
-            thinking = ReqLLM.Response.thinking(response)
-            finish = Map.get(response, :finish_reason)
-
-            cond do
-              is_binary(thinking) and String.trim(thinking) != "" ->
-                {:error, {:empty_text_only_thinking, finish_reason: finish}}
-
-              true ->
-                {:error, {:empty_response, finish_reason: finish}}
-            end
-        end
-
-      {:error, reason} ->
-        {:error, reason}
+    cond do
+      is_binary(cfg.api_key) and cfg.api_key != "" -> Keyword.put(opts, :api_key, cfg.api_key)
+      info && not info.needs_key -> Keyword.put(opts, :api_key, "local")
+      true -> opts
     end
+  end
+
+  defp read_response(response, cfg) do
+    tool_calls = response |> ReqLLM.Response.tool_calls() |> Enum.map(&tool_call/1)
+    text = ReqLLM.Response.text(response) || ""
+
+    if tool_calls == [] and text == "" do
+      {:error, empty_response_reason(response)}
+    else
+      {:ok, %{body: String.trim(text), tool_calls: tool_calls, model: cfg.model, provider: cfg.provider, source: cfg.source}}
+    end
+  end
+
+  # Reasoning/thinking models may exhaust max_tokens before emitting final text.
+  defp empty_response_reason(response) do
+    thinking = ReqLLM.Response.thinking(response)
+    finish = Map.get(response, :finish_reason)
+
+    if is_binary(thinking) and String.trim(thinking) != "",
+      do: {:empty_text_only_thinking, finish_reason: finish},
+      else: {:empty_response, finish_reason: finish}
+  end
+
+  defp tool_call(call) do
+    map = ReqLLM.ToolCall.to_map(call)
+    %{name: map["name"] || map[:name], arguments: map["arguments"] || map[:arguments] || %{}}
   end
 
   defp normalize_provider_input(raw_prov, base_url) do

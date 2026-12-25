@@ -150,9 +150,7 @@ export const CalloutNode = Node.create({
           if (select.value !== kind) select.value = kind;
           select.disabled = !view.editable;
           const title = typeof updatedNode.attrs.title === 'string' ? updatedNode.attrs.title : '';
-          if (document.activeElement !== titleInput && titleInput.value !== title) {
-            titleInput.value = title;
-          }
+          syncField(titleInput, title);
           titleInput.readOnly = !view.editable;
           return true;
         },
@@ -240,9 +238,7 @@ export const DefinitionNode = Node.create({
           if (updatedNode.type.name !== 'definition') return false;
           if (updatedNode.attrs.id) dom.setAttribute('data-node-id', String(updatedNode.attrs.id));
           const term = typeof updatedNode.attrs.term === 'string' ? updatedNode.attrs.term : '';
-          if (document.activeElement !== termInput && termInput.value !== term) {
-            termInput.value = term;
-          }
+          syncField(termInput, term);
           termInput.readOnly = !view.editable;
           return true;
         },
@@ -416,9 +412,7 @@ export const ComparisonNode = Node.create({
           if (updatedNode.type.name !== 'comparison') return false;
           if (updatedNode.attrs.id) dom.setAttribute('data-node-id', String(updatedNode.attrs.id));
           const label = typeof updatedNode.attrs.label === 'string' ? updatedNode.attrs.label : '';
-          if (document.activeElement !== labelInput && labelInput.value !== label) {
-            labelInput.value = label;
-          }
+          syncField(labelInput, label);
           labelInput.readOnly = !view.editable;
           return true;
         },
@@ -439,6 +433,71 @@ export const ComparisonNode = Node.create({
 
 export interface MermaidFigureOptions {
   pubId?: string;
+}
+
+type FigureNode = import('@tiptap/pm/model').Node;
+
+function figureContent(node: FigureNode) {
+  const code = String(node.attrs.code ?? '');
+  const src = typeof node.attrs.src === 'string' ? node.attrs.src.trim() : '';
+  const isImage = Boolean(src) && !code.trim();
+  return {
+    code,
+    src,
+    isImage,
+    format: String(node.attrs.format ?? 'mermaid'),
+    caption: String(node.attrs.caption ?? '').trim(),
+    alt: String(node.attrs.alt ?? (isImage ? 'Image' : 'Diagram')),
+  };
+}
+
+type FigureContent = ReturnType<typeof figureContent>;
+
+/** Uploaded images are stored by file name; other sources are used as they are. */
+function resolveImageUrl(src: string, pubId: string): string {
+  if (/^(\/api\/|https?:\/\/)/.test(src) || !pubId) return src;
+  return `/api/v1/documents/${encodeURIComponent(pubId)}/assets/${encodeURIComponent(src)}`;
+}
+
+function preformatted(className: string, text: string): HTMLPreElement {
+  const pre = document.createElement('pre');
+  pre.className = className;
+  pre.textContent = text;
+  return pre;
+}
+
+function drawFigure(preview: HTMLElement, figure: FigureContent, pubId: string) {
+  preview.innerHTML = '';
+  preview.classList.toggle('is-image', figure.isImage);
+
+  if (figure.isImage) {
+    const img = document.createElement('img');
+    img.className = 'editor-figure-image';
+    img.src = resolveImageUrl(figure.src, pubId);
+    img.alt = figure.alt;
+    img.loading = 'lazy';
+    preview.appendChild(img);
+    return;
+  }
+  if (figure.format !== 'mermaid') {
+    preview.appendChild(preformatted('diagram-content', figure.code));
+    return;
+  }
+
+  const svg = renderMermaidSafe(figure.code);
+  if (svg) {
+    preview.innerHTML = svg;
+    return;
+  }
+  const message = figure.code.trim()
+    ? `Diagram preview unavailable — check Mermaid syntax.\n\n${figure.code}`
+    : 'Empty Mermaid diagram. Click "Edit source" to author a diagram.';
+  preview.appendChild(preformatted('editor-figure-fallback', message));
+}
+
+/** Shows a value changed elsewhere, unless the field is being typed in. */
+function syncField(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  if (document.activeElement !== field && field.value !== value) field.value = value;
 }
 
 export const MermaidFigureNode = Node.create<MermaidFigureOptions>({
@@ -567,75 +626,30 @@ export const MermaidFigureNode = Node.create<MermaidFigureOptions>({
       const figcaption = document.createElement('figcaption');
       figcaption.className = 'figure-caption';
 
-      const resolveImageUrl = (src: string): string => {
-        const trimmed = src.trim();
-        if (!trimmed) return '';
-        if (trimmed.startsWith('/api/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
-          return trimmed;
-        }
-        if (pubId) {
-          return `/api/v1/documents/${encodeURIComponent(pubId)}/assets/${encodeURIComponent(trimmed)}`;
-        }
-        return trimmed;
+      const toggleLabel = (isImage: boolean) => {
+        if (editing) return 'Done';
+        return isImage ? 'Caption / Alt' : 'Edit source';
       };
 
       const renderPreview = () => {
-        const fmt = String(currentNode.attrs.format ?? 'mermaid');
-        const code = String(currentNode.attrs.code ?? '');
-        const src = typeof currentNode.attrs.src === 'string' ? currentNode.attrs.src.trim() : '';
-        const isImage = Boolean(src) && !code.trim();
-        const caption = String(currentNode.attrs.caption ?? '').trim();
-        const alt = String(currentNode.attrs.alt ?? (isImage ? 'Image' : 'Diagram'));
+        const figure = figureContent(currentNode);
 
         if (currentNode.attrs.id) dom.setAttribute('data-node-id', String(currentNode.attrs.id));
-        formatSelect.value = fmt;
-        formatSelect.hidden = isImage;
+        formatSelect.value = figure.format;
+        formatSelect.hidden = figure.isImage;
         formatSelect.disabled = !view.editable;
-        codeWrap.hidden = isImage;
+        codeWrap.hidden = figure.isImage;
         toggleBtn.hidden = !view.editable;
-        toggleBtn.textContent = editing ? 'Done' : isImage ? 'Caption / Alt' : 'Edit source';
+        toggleBtn.textContent = toggleLabel(figure.isImage);
 
-        if (document.activeElement !== textarea && textarea.value !== code) {
-          textarea.value = code;
-        }
-        syncHighlight(textarea.value, fmt);
-        if (document.activeElement !== altInput && altInput.value !== alt) {
-          altInput.value = alt;
-        }
-        if (document.activeElement !== captionInput && captionInput.value !== caption) {
-          captionInput.value = caption;
-        }
+        syncField(textarea, figure.code);
+        syncHighlight(textarea.value, figure.format);
+        syncField(altInput, figure.alt);
+        syncField(captionInput, figure.caption);
 
-        preview.innerHTML = '';
-        preview.classList.toggle('is-image', isImage);
-        if (isImage) {
-          const img = document.createElement('img');
-          img.className = 'editor-figure-image';
-          img.src = resolveImageUrl(src);
-          img.alt = alt;
-          img.loading = 'lazy';
-          preview.appendChild(img);
-        } else if (fmt === 'mermaid') {
-          const svg = renderMermaidSafe(code);
-          if (svg) {
-            preview.innerHTML = svg;
-          } else {
-            const err = document.createElement('pre');
-            err.className = 'editor-figure-fallback';
-            err.textContent = code.trim()
-              ? `Diagram preview unavailable — check Mermaid syntax.\n\n${code}`
-              : 'Empty Mermaid diagram. Click "Edit source" to author a diagram.';
-            preview.appendChild(err);
-          }
-        } else {
-          const pre = document.createElement('pre');
-          pre.className = 'diagram-content';
-          pre.textContent = code;
-          preview.appendChild(pre);
-        }
-
-        figcaption.textContent = caption;
-        figcaption.hidden = !caption;
+        drawFigure(preview, figure, pubId);
+        figcaption.textContent = figure.caption;
+        figcaption.hidden = !figure.caption;
       };
 
       let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -652,14 +666,9 @@ export const MermaidFigureNode = Node.create<MermaidFigureOptions>({
       toggleBtn.addEventListener('click', () => {
         editing = !editing;
         sourcePanel.hidden = !editing;
-        const code = String(currentNode.attrs.code ?? '');
-        const src = typeof currentNode.attrs.src === 'string' ? currentNode.attrs.src.trim() : '';
-        const isImage = Boolean(src) && !code.trim();
-        toggleBtn.textContent = editing ? 'Done' : isImage ? 'Caption / Alt' : 'Edit source';
-        if (editing) {
-          if (isImage) captionInput.focus();
-          else textarea.focus();
-        }
+        const { isImage } = figureContent(currentNode);
+        toggleBtn.textContent = toggleLabel(isImage);
+        if (editing) (isImage ? captionInput : textarea).focus();
       });
 
       textarea.addEventListener('input', () => {

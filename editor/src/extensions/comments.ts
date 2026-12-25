@@ -490,7 +490,7 @@ function buildDecorations(
       if (node.isText && node.text) {
         // Don't auto-link inside inline code, links, or existing explicit <term> marks
         const hasSkipMark = node.marks.some(
-          (m) => m.type.name === 'term' || m.type.name === 'code' || m.type.name === 'link',
+          (m) => ['term', 'code', 'inlineMath', 'link'].includes(m.type.name),
         );
         if (hasSkipMark) return;
 

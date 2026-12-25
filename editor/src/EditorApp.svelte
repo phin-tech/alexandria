@@ -11,7 +11,7 @@
   import { Socket } from 'phoenix';
   import { PhoenixChannelProvider } from 'y-phoenix-channel';
   import { astToProseMirror, isSafeHref, proseMirrorToXml } from './codec';
-  import { CiteMark, TermMark } from './extensions/marks';
+  import { CiteMark, InlineMathMark, TermMark } from './extensions/marks';
   import {
     AlexandriaBlockquote,
     AlexandriaTable,
@@ -1007,6 +1007,7 @@
         },
       }),
       CiteMark,
+      InlineMathMark,
       TermMark,
       AlexandriaBlockquote,
       CalloutNode,

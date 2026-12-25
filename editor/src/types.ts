@@ -53,6 +53,7 @@ export type Inline =
   | EmInline
   | StrikeInline
   | CodeInline
+  | MathInline
   | LinkInline
   | CiteInline
   | TermInline;
@@ -79,6 +80,11 @@ export interface StrikeInline {
 
 export interface CodeInline {
   type: 'code';
+  text: string;
+}
+
+export interface MathInline {
+  type: 'math';
   text: string;
 }
 

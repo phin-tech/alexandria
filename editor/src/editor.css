@@ -636,6 +636,14 @@
   line-height: 0;
 }
 
+.editor-inline-math {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 0.08em 0.3em;
+  border-radius: 4px;
+  background: var(--inline-code-bg);
+}
+
 .editor-term {
   text-decoration: underline;
   text-decoration-style: dotted;

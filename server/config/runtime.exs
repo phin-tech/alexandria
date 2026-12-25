@@ -63,6 +63,36 @@ if oidc_issuer = System.get_env("OIDC_ISSUER") do
     provider_name: System.get_env("OIDC_PROVIDER_NAME") || "SSO"
 end
 
+# More OIDC providers beside the one above. OIDC_PROVIDERS=google,okta reads
+# OIDC_GOOGLE_CLIENT_ID, OIDC_OKTA_ISSUER and so on, and each provider signs in
+# at /auth/oidc/<id>/login.
+if raw_providers = System.get_env("OIDC_PROVIDERS") do
+  known = %{"google" => {"https://accounts.google.com", "Google"}}
+
+  providers =
+    for id <- String.split(raw_providers, [",", " "], trim: true) do
+      if id == "default" or not Regex.match?(~r/\A[a-z0-9][a-z0-9_-]*\z/, id) do
+        raise "OIDC_PROVIDERS: #{inspect(id)} is not a valid provider id (use a-z, 0-9, - and _; \"default\" is reserved)"
+      end
+
+      {issuer, name} = Map.get(known, id, {nil, String.capitalize(id)})
+      prefix = "OIDC_" <> (id |> String.upcase() |> String.replace("-", "_")) <> "_"
+      env = fn key -> System.get_env(prefix <> key) end
+
+      [
+        id: id,
+        issuer: env.("ISSUER") || issuer,
+        client_id: env.("CLIENT_ID"),
+        client_secret: env.("CLIENT_SECRET"),
+        redirect_uri: env.("REDIRECT_URI"),
+        scopes: env.("SCOPES") || "openid profile email",
+        provider_name: env.("PROVIDER_NAME") || name
+      ]
+    end
+
+  config :alexandria, :oidc_providers, providers
+end
+
 if config_env() == :prod do
   database_url =
     System.get_env("DATABASE_URL") ||

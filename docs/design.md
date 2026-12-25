@@ -145,9 +145,10 @@ Alexandria supports pluggable authentication using established, audited librarie
 
 - **Local accounts & bearer tokens (default)**: Email/password sign-in (salted password hashing via `pbkdf2_elixir`) for browser sessions and revocable bearer API tokens (`alex_*`, stored SHA-256 hashed) for CLI and automated agent workflows.
 - **OIDC / OAuth 2.0 federation (library-backed)**: Standards-based OpenID Connect discovery (`/.well-known/openid-configuration`) via established libraries (`assent` / `Assent.Strategy.OIDC` on Elixir/Phoenix; `golang.org/x/oauth2` + `coreos/go-oidc` on Go if CLI SSO is added).
-  - **Browser login**: Authorization Code Flow with PKCE (`S256`), `state`, and `nonce` verification handled by `Assent.Strategy.OIDC`, mapped to Alexandria user records (`oidc_provider`, `oidc_subject`).
+  - **Browser login**: Authorization Code Flow with PKCE (`S256`), `state`, and `nonce` verification handled by `Assent.Strategy.OIDC`, mapped to Alexandria users through `user_identities` (issuer, subject), so one account can link several providers.
   - **CLI login (`alexandria login --sso`)**: OAuth 2.0 Device Authorization Grant (RFC 8628) or loopback Authorization Code + PKCE exchanging the identity for a scoped Alexandria API token.
   - **API & MCP access**: Support both Alexandria-issued bearer tokens and OIDC/OAuth 2.0 JWT access tokens validated against the issuer's JWKS (`iss`, `aud`, `exp`, `nbf`, algorithm allowlist) via a standard JWT/JWKS library (e.g., `joken` or `oidcc`).
+  - **Allowlist**: While public sign-ups are off, single sign-on is limited to admins and the addresses in `allowed_emails`, managed at `/admin/users`. Every refused sign-in shows the same generic error; the reason is only logged.
   - **Account linking & groups**: Require verified email (`email_verified: true`) before linking an OIDC identity to an existing account; map optional OIDC `groups` / role claims to future workspace and team sharing ACLs.
   - **Security controls**: Exact `redirect_uri` allowlisting, CSRF protection on callbacks, short-lived session cookies (`HttpOnly`, `SameSite=Lax`, `Secure` in production), and consistent authorization checks across rendered HTML, source XML, manifests, ASTs, assets, and historical versions regardless of auth method.
 

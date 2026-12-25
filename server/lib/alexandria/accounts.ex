@@ -6,7 +6,7 @@ defmodule Alexandria.Accounts do
 
   import Ecto.Query
 
-  alias Alexandria.Accounts.{ApiToken, User}
+  alias Alexandria.Accounts.{AllowedEmail, ApiToken, User, UserIdentity}
   alias Alexandria.Repo
 
   @session_salt "alexandria_session_v1"
@@ -39,13 +39,17 @@ defmodule Alexandria.Accounts do
   end
 
   def list_users do
-    from(u in User,
-      left_join: d in assoc(u, :documents),
-      group_by: u.id,
-      order_by: [asc: u.inserted_at],
-      select: %{user: u, doc_count: count(d.id)}
-    )
-    |> Repo.all()
+    rows =
+      from(u in User,
+        left_join: d in assoc(u, :documents),
+        group_by: u.id,
+        order_by: [asc: u.inserted_at],
+        select: %{user: u, doc_count: count(d.id)}
+      )
+      |> Repo.all()
+
+    users = rows |> Enum.map(& &1.user) |> Repo.preload(:identities)
+    Enum.zip_with(rows, users, fn row, user -> %{row | user: user} end)
   end
 
   def create_user_by_admin(attrs) do
@@ -183,6 +187,9 @@ defmodule Alexandria.Accounts do
   @doc """
   Finds or creates a user from verified OIDC claims.
 
+  While public sign-ups are off, the email must be on the allowlist (see
+  `allow_email/1`) or belong to an admin, on every sign-in.
+
   Only links an incoming OIDC identity to an existing local email account when
   `email_verified == true` to prevent account takeover via unverified IdP emails.
   If nobody had confirmed that the local account belongs to that address, its
@@ -195,69 +202,106 @@ defmodule Alexandria.Accounts do
         email_verified: email_verified
       } = claims)
       when is_binary(provider) and is_binary(subject) and is_binary(email) do
-    normalized_email = email |> String.trim() |> String.downcase()
-    name = Map.get(claims, :name)
-
-    case Repo.get_by(User, oidc_provider: provider, oidc_subject: subject) do
+    case get_user_by_identity(provider, subject) do
       %User{} = existing ->
-        {:ok, existing}
+        with :ok <- check_sso_allowed(existing, existing.email), do: {:ok, existing}
 
       nil ->
-        case get_user_by_email(normalized_email) do
-          %User{} = local_user ->
-            if email_verified == true do
-              link_oidc_identity(local_user, %{
-                email: local_user.email,
-                name: local_user.name || name,
-                oidc_provider: provider,
-                oidc_subject: subject,
-                email_verified: true
-              })
-            else
-              {:error, :email_not_verified}
-            end
+        email = User.normalize_email(email)
+        user = get_user_by_email(email)
+        verified = email_verified == true
 
-          nil ->
-            if signups_enabled?() do
-              %User{}
-              |> User.oidc_changeset(%{
-                email: normalized_email,
-                name: name,
-                oidc_provider: provider,
-                oidc_subject: subject,
-                email_verified: email_verified == true
-              })
-              |> Repo.insert()
-            else
-              {:error, :signups_disabled}
-            end
+        with :ok <- check_email_verified(user, verified),
+             :ok <- check_sso_allowed(user, email) do
+          attrs = %{email: email, name: Map.get(claims, :name), email_verified: verified}
+          link_oidc_identity(user, attrs, provider, subject)
         end
     end
   end
 
   def find_or_create_oidc_user(_), do: {:error, :invalid_oidc_claims}
 
-  defp link_oidc_identity(user, attrs) do
-    changeset = User.oidc_changeset(user, attrs)
+  defp get_user_by_identity(provider, subject) do
+    from(u in User,
+      join: i in assoc(u, :identities),
+      where: i.provider == ^provider and i.subject == ^subject
+    )
+    |> Repo.one()
+  end
 
-    if email_trusted?(user) do
-      Repo.update(changeset)
+  defp check_email_verified(_user, true), do: :ok
+
+  defp check_email_verified(user, false) do
+    if is_nil(user) and signups_enabled?(), do: :ok, else: {:error, :email_not_verified}
+  end
+
+  defp check_sso_allowed(%User{is_admin: true}, _email), do: :ok
+
+  defp check_sso_allowed(_user, email) do
+    if signups_enabled?() or Repo.exists?(from a in AllowedEmail, where: a.email == ^email) do
+      :ok
     else
-      result =
-        Repo.transaction(fn ->
-          case changeset |> User.clear_credentials() |> Repo.update() do
-            {:ok, updated} ->
-              revoke_all_api_tokens(user)
-              updated
-
-            {:error, changeset} ->
-              Repo.rollback(changeset)
-          end
-        end)
-
-      with {:ok, _} <- result, do: disconnect_sockets(user)
-      result
+      {:error, :email_not_allowed}
     end
+  end
+
+  defp link_oidc_identity(user, attrs, provider, subject) do
+    take_over? = user != nil and not email_trusted?(user)
+
+    changeset =
+      case user do
+        nil -> User.oidc_changeset(%User{}, attrs)
+        user -> User.oidc_changeset(user, %{attrs | name: user.name || attrs.name})
+      end
+
+    changeset = if take_over?, do: User.clear_credentials(changeset), else: changeset
+
+    result =
+      Repo.transaction(fn ->
+        with {:ok, saved} <- Repo.insert_or_update(changeset),
+             {:ok, _} <- put_identity(saved, provider, subject) do
+          if take_over?, do: revoke_all_api_tokens(saved)
+          saved
+        else
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end)
+
+    with {:ok, saved} <- result, true <- take_over?, do: disconnect_sockets(saved)
+    result
+  end
+
+  defp put_identity(user, provider, subject) do
+    %UserIdentity{}
+    |> UserIdentity.changeset(%{user_id: user.id, provider: provider, subject: subject})
+    |> Repo.insert(
+      on_conflict: {:replace, [:subject, :updated_at]},
+      conflict_target: [:user_id, :provider]
+    )
+  end
+
+  # ---------------------------------------------------------------------------
+  # Single sign-on allowlist
+  # ---------------------------------------------------------------------------
+
+  def list_allowed_emails do
+    Repo.all(from a in AllowedEmail, order_by: a.email, select: a.email)
+  end
+
+  @doc "Lets an email address use single sign-on while public sign-ups are off."
+  def allow_email(email) do
+    %AllowedEmail{}
+    |> AllowedEmail.changeset(%{email: email})
+    |> Repo.insert(on_conflict: :nothing, conflict_target: :email)
+  end
+
+  @doc """
+  Stops future single sign-on for an address. Existing sessions, passwords and
+  API tokens are left alone.
+  """
+  def disallow_email(email) when is_binary(email) do
+    Repo.delete_all(from a in AllowedEmail, where: a.email == ^email)
+    :ok
   end
 
   defp revoke_all_api_tokens(%User{id: user_id}) do

@@ -7,22 +7,48 @@ defmodule Alexandria.Accounts.OIDC do
   `nonce`, token exchange, and ID token verification — are delegated to `assent`.
 
   Local email/password authentication remains the default when OIDC environment
-  variables are unset (`enabled?/0 == false`).
+  variables are unset (`providers/0 == []`).
   """
 
   alias Assent.Strategy.OIDC, as: AssentOIDC
 
   @type config :: keyword()
 
-  def config do
-    Application.get_env(:alexandria, :oidc, [])
+  @default_id "default"
+
+  @doc """
+  Every usable provider: the one from `OIDC_*`, whose id is `"default"`, then
+  those listed in `OIDC_PROVIDERS`.
+  """
+  @spec providers() :: [config()]
+  def providers do
+    default = Application.get_env(:alexandria, :oidc, [])
+    extra = Application.get_env(:alexandria, :oidc_providers, [])
+
+    Enum.filter([Keyword.put(default, :id, @default_id) | extra], &enabled?/1)
   end
+
+  @doc "Returns the usable provider with this id, or `nil`."
+  @spec provider(String.t()) :: config() | nil
+  def provider(id \\ @default_id), do: Enum.find(providers(), &(&1[:id] == id))
+
+  @doc "Returns the display name for a stored issuer, or the issuer if it is no longer configured."
+  @spec issuer_name(String.t()) :: String.t()
+  def issuer_name(issuer) do
+    case Enum.find(providers(), &(&1[:issuer] == issuer)) do
+      nil -> issuer
+      cfg -> provider_name(cfg)
+    end
+  end
+
+  @spec provider_name(config()) :: String.t()
+  def provider_name(cfg), do: Keyword.get(cfg, :provider_name) || "SSO"
 
   @doc """
   Returns true when `issuer`, `client_id`, and `redirect_uri` are configured.
   """
   @spec enabled?(config()) :: boolean()
-  def enabled?(cfg \\ config()) do
+  def enabled?(cfg) do
     present?(Keyword.get(cfg, :issuer)) and
       present?(Keyword.get(cfg, :client_id)) and
       present?(Keyword.get(cfg, :redirect_uri))
@@ -30,16 +56,32 @@ defmodule Alexandria.Accounts.OIDC do
 
   @doc """
   Returns public, secret-free OIDC configuration for the UI and `/api/v1/auth/oidc/config`.
+
+  The top-level fields describe the first provider, for clients that predate
+  `providers`.
   """
+  @spec public_config() :: map()
+  def public_config do
+    providers = providers()
+
+    providers
+    |> List.first([])
+    |> public_config()
+    |> Map.put(
+      :providers,
+      Enum.map(providers, &%{id: &1[:id], name: provider_name(&1), login_url: login_url(&1)})
+    )
+  end
+
   @spec public_config(config()) :: map()
-  def public_config(cfg \\ config()) do
-    provider_name = Keyword.get(cfg, :provider_name) || "SSO"
+  def public_config(cfg) do
+    provider_name = provider_name(cfg)
 
     if enabled?(cfg) do
       %{
         enabled: true,
         provider_name: provider_name,
-        login_url: "/auth/oidc/login"
+        login_url: login_url(cfg)
       }
     else
       %{
@@ -54,7 +96,7 @@ defmodule Alexandria.Accounts.OIDC do
   Builds the keyword configuration list passed to `Assent.Strategy.OIDC`.
   """
   @spec assent_config(config()) :: {:ok, keyword()} | {:error, :oidc_not_configured}
-  def assent_config(cfg \\ config()) do
+  def assent_config(cfg) do
     if enabled?(cfg) do
       client_secret = Keyword.get(cfg, :client_secret)
       scopes = Keyword.get(cfg, :scopes) || "openid profile email"
@@ -89,7 +131,7 @@ defmodule Alexandria.Accounts.OIDC do
   """
   @spec authorize_url(config()) ::
           {:ok, %{url: String.t(), session_params: map()}} | {:error, term()}
-  def authorize_url(cfg \\ config()) do
+  def authorize_url(cfg) do
     with {:ok, acfg} <- assent_config(cfg) do
       AssentOIDC.authorize_url(acfg)
     end
@@ -100,12 +142,19 @@ defmodule Alexandria.Accounts.OIDC do
   `state`, `nonce`, PKCE `code_verifier`, and the ID token.
   """
   @spec callback(map(), map(), config()) :: {:ok, %{user: map(), token: map()}} | {:error, term()}
-  def callback(params, session_params, cfg \\ config())
+  def callback(params, session_params, cfg)
       when is_map(params) and is_map(session_params) do
     with {:ok, acfg} <- assent_config(cfg) do
       acfg
       |> Keyword.put(:session_params, session_params)
       |> AssentOIDC.callback(params)
+    end
+  end
+
+  defp login_url(cfg) do
+    case Keyword.get(cfg, :id, @default_id) do
+      @default_id -> "/auth/oidc/login"
+      id -> "/auth/oidc/#{id}/login"
     end
   end
 

@@ -10,6 +10,7 @@ defmodule AlexandriaWeb.AdminUsersLive do
   use AlexandriaWeb, :live_view
 
   alias Alexandria.Accounts
+  alias Alexandria.Accounts.OIDC
 
   @impl true
   def mount(_params, _session, socket) do
@@ -18,6 +19,7 @@ defmodule AlexandriaWeb.AdminUsersLive do
      |> assign(:page_title, "Admin · Users")
      |> assign(:signups_enabled, Accounts.signups_enabled?())
      |> assign(:users, Accounts.list_users())
+     |> assign(:allowed_emails, Accounts.list_allowed_emails())
      |> assign(:reset_user_id, nil)
      |> assign(:new_email, "")
      |> assign(:new_name, "")}
@@ -48,6 +50,30 @@ defmodule AlexandriaWeb.AdminUsersLive do
          |> assign(:new_name, params["name"] || "")
          |> put_flash(:error, format_errors(cs))}
     end
+  end
+
+  @impl true
+  def handle_event("allow_email", %{"email" => email}, socket) do
+    case Accounts.allow_email(email) do
+      {:ok, allowed} ->
+        {:noreply,
+         socket
+         |> assign(:allowed_emails, Accounts.list_allowed_emails())
+         |> put_flash(:info, "#{allowed.email} can now use single sign-on.")}
+
+      {:error, cs} ->
+        {:noreply, put_flash(socket, :error, format_errors(cs))}
+    end
+  end
+
+  @impl true
+  def handle_event("disallow_email", %{"email" => email}, socket) do
+    :ok = Accounts.disallow_email(email)
+
+    {:noreply,
+     socket
+     |> assign(:allowed_emails, Accounts.list_allowed_emails())
+     |> put_flash(:info, "Removed #{email} from the allowlist.")}
   end
 
   @impl true
@@ -176,6 +202,30 @@ defmodule AlexandriaWeb.AdminUsersLive do
       </form>
     </div>
 
+    <div class="panel" style="margin-bottom: 1.5rem;">
+      <h2 class="side-title" style="margin-bottom: 0.4rem;">Single sign-on allowlist (<%= length(@allowed_emails) %>)</h2>
+      <p style="margin: 0 0 0.85rem; font-size: 0.87rem; color: var(--ink-secondary);">
+        <%= if @signups_enabled do %>
+          Not in use while public sign-ups are enabled: anyone can sign in.
+        <% else %>
+          Only these addresses and admins can use single sign-on. A new address gets an account the first time it signs in.
+          Removing one blocks its next single sign-on, but doesn't end open sessions or stop password sign-in.
+        <% end %>
+      </p>
+      <form id="allow-email-form" phx-submit="allow_email" style="display: flex; gap: 0.5rem; align-items: center;">
+        <input name="email" type="email" aria-label="Email to allow" class="input" required placeholder="teammate@example.com" style="max-width: 300px;" />
+        <button type="submit" class="btn btn-primary btn-sm">Allow</button>
+      </form>
+      <div class="collab-list" style="margin-top: 0.75rem;">
+        <div :for={email <- @allowed_emails} class="collab-row">
+          <span class="collab-email"><%= email %></span>
+          <button type="button" phx-click="disallow_email" phx-value-email={email} aria-label={"Remove #{email}"} class="btn btn-sm">
+            Remove
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div class="panel">
       <h2 class="side-title" style="margin-bottom: 0.75rem;">Accounts (<%= length(@users) %>)</h2>
       <div class="collab-list">
@@ -188,7 +238,7 @@ defmodule AlexandriaWeb.AdminUsersLive do
                 <span :if={u.id == @current_user.id} class="tag" style="opacity: 0.7;">You</span>
               </div>
               <div class="collab-email">
-                <%= u.email %> · <%= if u.oidc_provider, do: "OIDC (#{u.oidc_provider})", else: "Local" %> · <%= doc_count %> doc(s) · joined <%= format_timestamp(u.inserted_at) %>
+                <%= u.email %> · <%= sign_in_methods(u) %> · <%= doc_count %> doc(s) · joined <%= format_timestamp(u.inserted_at) %>
               </div>
             </div>
             <div class="collab-actions">
@@ -232,6 +282,11 @@ defmodule AlexandriaWeb.AdminUsersLive do
       </div>
     </div>
     """
+  end
+
+  defp sign_in_methods(user) do
+    local = if user.password_hash, do: ["Password"], else: []
+    Enum.join(local ++ Enum.map(user.identities, &OIDC.issuer_name(&1.provider)), ", ")
   end
 
   defp format_errors(changeset) do

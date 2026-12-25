@@ -44,7 +44,7 @@ defmodule Alexandria.AdminAndSignupsTest do
     assert is_nil(Accounts.get_user_by_email("blocked2@example.com"))
 
     # OIDC auto-provisioning blocked for unknown email
-    assert {:error, :signups_disabled} =
+    assert {:error, :email_not_allowed} =
              Accounts.find_or_create_oidc_user(%{
                provider: "test-oidc",
                subject: "sub-new-user",

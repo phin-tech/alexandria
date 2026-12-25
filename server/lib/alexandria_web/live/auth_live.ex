@@ -25,7 +25,7 @@ defmodule AlexandriaWeb.AuthLive do
          socket
          |> assign(:page_title, title)
          |> assign(:signups_enabled, signups_enabled)
-         |> assign(:oidc, OIDC.public_config())}
+         |> assign(:oidc_providers, OIDC.public_config().providers)}
     end
   end
 
@@ -79,13 +79,15 @@ defmodule AlexandriaWeb.AuthLive do
               Sign in
             </button>
           </form>
-          <%= if @oidc.enabled do %>
+          <%= if @oidc_providers != [] do %>
             <div style="margin: 1rem 0 0.75rem; text-align: center; font-size: 0.8rem; color: var(--ink-muted);">
               or
             </div>
-            <a href={@oidc.login_url} class="btn" style="width: 100%;">
-              Sign in with <%= @oidc.provider_name %>
-            </a>
+            <div style="display: grid; gap: 0.5rem;">
+              <a :for={provider <- @oidc_providers} href={provider.login_url} class="btn" style="width: 100%;">
+                Sign in with <%= provider.name %>
+              </a>
+            </div>
           <% end %>
           <p :if={@signups_enabled} style="margin: 1.15rem 0 0; font-size: 0.87rem; color: var(--ink-secondary); text-align: center;">
             Need an account? <a href={~p"/register"}>Create one</a>

@@ -386,11 +386,11 @@ defmodule AlexandriaWeb.DocumentEditLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <nav :if={length(@tabs) > 1} class="ax-tab-bar" aria-label="Document tabs" style="display:flex;align-items:center;gap:0.25rem;padding:0.4rem 1rem;border-bottom:1px solid var(--border,#e2e8f0);background:var(--surface,#fff);overflow-x:auto;">
+    <nav :if={length(@tabs) > 1} class="ax-tab-bar" aria-label="Document tabs" style="display:flex;align-items:center;gap:0.25rem;padding:0.4rem 1rem;border-bottom:1px solid var(--rule);background:var(--surface,#fff);overflow-x:auto;">
       <a
         :for={tab <- @tabs}
         href={~p"/documents/#{Documents.public_id(tab)}"}
-        style={"padding:0.3rem 0.75rem;border-radius:6px;font-size:0.84rem;text-decoration:none;white-space:nowrap;#{if tab.id == @doc.id, do: "background:var(--accent-bg,#eff6ff);color:var(--accent,#1d4ed8);font-weight:600;", else: "color:var(--ink-muted,#64748b);"}"}
+        style={"padding:0.3rem 0.75rem;border-radius:6px;font-size:0.84rem;text-decoration:none;white-space:nowrap;#{if tab.id == @doc.id, do: "background:var(--accent-soft);color:var(--accent,#1d4ed8);font-weight:600;", else: "color:var(--ink-muted,#64748b);"}"}
       >
         <%= tab.title %>
       </a>

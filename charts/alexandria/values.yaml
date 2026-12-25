@@ -30,6 +30,12 @@ config:
     redirectUri: ""
     scopes: "openid profile email"
     providerName: "SSO"
+    # More providers beside the one above, e.g.
+    #   - id: google            # needs no issuer
+    #     redirectUri: https://alexandria.example.com/auth/oidc/google/callback
+    # Each reads OIDC_<ID>_CLIENT_ID and OIDC_<ID>_CLIENT_SECRET from the Secret
+    # (secrets.existingSecret or secrets.extra). issuer, providerName and scopes are optional.
+    extraProviders: []
   extraEnv: {}
 
 # Supply SECRET_KEY_BASE, DATABASE_URL, and optional BOOTSTRAP_ADMIN_PASSWORD / OIDC_CLIENT_*.
@@ -41,6 +47,7 @@ secrets:
   bootstrapAdminPassword: ""
   oidcClientId: ""
   oidcClientSecret: ""
+  extra: {} # More Secret keys, e.g. OIDC_GOOGLE_CLIENT_ID
 
 service:
   type: ClusterIP

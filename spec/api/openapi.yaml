@@ -18,7 +18,7 @@ paths:
           description: Healthy
   /api/v1/auth/oidc/config:
     get:
-      summary: Return public OIDC/SSO login configuration (issuer name, enabled flag, login URL)
+      summary: Return public OIDC/SSO login configuration. `providers` lists every provider (id, name, login_url); the top-level fields describe the first one
       responses:
         "200":
           description: Public OIDC configuration (never exposes client secrets)
@@ -26,7 +26,7 @@ paths:
     get:
       summary: Start OIDC Authorization Code + PKCE login redirect (Okta, Entra ID, Google, Keycloak)
       responses:
-        "302": { description: Redirect to identity provider authorization endpoint }
+        "302": { description: Redirect to identity provider authorization endpoint, or to /login with a generic error }
         "404": { description: OIDC not configured }
   /auth/oidc/callback:
     get:
@@ -39,8 +39,36 @@ paths:
           in: query
           schema: { type: string }
       responses:
-        "302": { description: Authenticated redirect to library }
-        "401": { description: Invalid state, nonce, or token exchange failure }
+        "302": { description: Authenticated redirect to library, or redirect to /login with the same generic error for every failure }
+        "404": { description: OIDC not configured }
+  /auth/oidc/{provider}/login:
+    get:
+      summary: Same as /auth/oidc/login, for a provider listed in OIDC_PROVIDERS
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "302": { description: Redirect to identity provider authorization endpoint, or to /login with a generic error }
+        "404": { description: Unknown provider }
+  /auth/oidc/{provider}/callback:
+    get:
+      summary: Same as /auth/oidc/callback, for a provider listed in OIDC_PROVIDERS
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string }
+        - name: code
+          in: query
+          schema: { type: string }
+        - name: state
+          in: query
+          schema: { type: string }
+      responses:
+        "302": { description: Authenticated redirect to library, or redirect to /login with the same generic error for every failure }
+        "404": { description: Unknown provider }
   /api/v1/auth/register:
     post:
       summary: Create a local user account

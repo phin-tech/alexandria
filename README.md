@@ -42,7 +42,7 @@ This starts PostgreSQL via Docker Compose, builds `renderer/` and `cli/` if need
 - **Streamable HTTP MCP**: `/mcp` (`anubis_mcp`, protocol `2025-03-26`, 23 tools + MCP Apps `ui://` preview resource) + OAuth 2.1 discovery
 - **In-app MCP Guide**: `/settings/mcp` — copy-ready snippets for Gemini App, Gemini CLI, Claude Code, Cursor, and Codex
 - **Publishing formats**: Semantic XML (`/documents/new?mode=xml`), GitHub Flavored Markdown (`/documents/new?mode=markdown`), and sandboxed HTML reports (`/documents/new?mode=html`)
-- **OIDC / SSO (optional)**: `/api/v1/auth/oidc/config`, `/auth/oidc/login`, `/auth/oidc/callback` (`assent`)
+- **OIDC / SSO (optional)**: `/api/v1/auth/oidc/config`, `/auth/oidc/login`, `/auth/oidc/callback`, and `/auth/oidc/<provider>/…` for more providers (`assent`)
 
 ## Key Features (V1–V3)
 
@@ -113,6 +113,25 @@ Alexandria exposes **20 tools** plus an **MCP Apps (`ui://`) document preview re
 ## Optional OIDC / SSO (Okta, Entra ID, Google, Keycloak)
 
 Set `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, and optionally `OIDC_PROVIDER_NAME` / `OIDC_SCOPES` to enable Authorization Code + PKCE (`S256`) login via `Assent.Strategy.OIDC`.
+
+### More than one provider
+
+List more providers in `OIDC_PROVIDERS` and give each its own `OIDC_<ID>_*` variables. The login page shows a button for each one, and one account can link several.
+
+```sh
+OIDC_PROVIDERS=google
+OIDC_GOOGLE_CLIENT_ID=...
+OIDC_GOOGLE_CLIENT_SECRET=...
+OIDC_GOOGLE_REDIRECT_URI=https://alexandria.example.com/auth/oidc/google/callback
+```
+
+`google` already knows its issuer. Any other id also needs `OIDC_<ID>_ISSUER`; `OIDC_<ID>_PROVIDER_NAME` and `OIDC_<ID>_SCOPES` are optional. A provider missing its issuer, client ID or redirect URI is not shown.
+
+For local development, register `http://localhost:4000/auth/oidc/google/callback` with the provider, export the variables and run `just up`.
+
+### Who can sign in
+
+With `ALLOW_SIGNUPS=false`, only admins and the addresses on the allowlist at `/admin/users` can use single sign-on, whichever provider they pick. An allowed address gets an account the first time it signs in. Everyone else sees a generic error, and the reason is in the server log. Removing an address blocks its next single sign-on; it doesn't end open sessions, revoke API tokens or stop password sign-in.
 
 ## Running Tests
 

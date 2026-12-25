@@ -157,6 +157,8 @@ defmodule AlexandriaWeb.Router do
     post "/oauth/authorize", OAuthController, :authorize_decision
     get "/auth/oidc/login", OIDCController, :login
     get "/auth/oidc/callback", OIDCController, :callback
+    get "/auth/oidc/:provider/login", OIDCController, :login
+    get "/auth/oidc/:provider/callback", OIDCController, :callback
     post "/session", SessionController, :create
     post "/register", SessionController, :register
     delete "/session", SessionController, :delete

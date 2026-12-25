@@ -117,6 +117,36 @@ spec:
                   name: {{ include "alexandria.secretName" . }}
                   key: OIDC_CLIENT_SECRET
             {{- end }}
+            {{- with .Values.config.oidc.extraProviders }}
+            {{- $ids := list }}
+            {{- range . }}
+            {{- $ids = append $ids .id }}
+            {{- $prefix := printf "OIDC_%s" (.id | upper | replace "-" "_") }}
+            - name: {{ $prefix }}_REDIRECT_URI
+              value: {{ .redirectUri | quote }}
+            {{- with .issuer }}
+            - name: {{ $prefix }}_ISSUER
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .providerName }}
+            - name: {{ $prefix }}_PROVIDER_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .scopes }}
+            - name: {{ $prefix }}_SCOPES
+              value: {{ . | quote }}
+            {{- end }}
+            {{- range $key := list "CLIENT_ID" "CLIENT_SECRET" }}
+            - name: {{ $prefix }}_{{ $key }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "alexandria.secretName" $ }}
+                  key: {{ $prefix }}_{{ $key }}
+            {{- end }}
+            {{- end }}
+            - name: OIDC_PROVIDERS
+              value: {{ join "," $ids | quote }}
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /api/v1/health

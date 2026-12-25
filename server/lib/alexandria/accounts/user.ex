@@ -10,8 +10,6 @@ defmodule Alexandria.Accounts.User do
     field :name, :string
     field :password, :string, virtual: true, redact: true
     field :password_hash, :string, redact: true
-    field :oidc_provider, :string
-    field :oidc_subject, :string
     field :email_verified, :boolean, default: false
     field :is_admin, :boolean, default: false
     field :ai_provider, :string
@@ -21,6 +19,7 @@ defmodule Alexandria.Accounts.User do
     field :ai_api_key_last4, :string
 
     has_many :api_tokens, Alexandria.Accounts.ApiToken
+    has_many :identities, Alexandria.Accounts.UserIdentity
     has_many :documents, Alexandria.Documents.Document, foreign_key: :owner_id
 
     timestamps(type: :utc_datetime_usec)
@@ -122,16 +121,20 @@ defmodule Alexandria.Accounts.User do
 
   def oidc_changeset(user, attrs) do
     user
-    |> cast(attrs, [:email, :name, :oidc_provider, :oidc_subject, :email_verified])
-    |> validate_required([:email, :oidc_provider, :oidc_subject])
-    |> update_change(:email, &normalize_email/1)
-    |> validate_format(:email, ~r/^[^\s]+@[^\s]+\.[^\s]+$/, message: "must be a valid email address")
+    |> cast(attrs, [:email, :name, :email_verified])
+    |> validate_required([:email])
+    |> validate_email()
     |> validate_length(:name, max: 120)
     |> unique_constraint(:email)
-    |> unique_constraint([:oidc_provider, :oidc_subject])
   end
 
-  defp normalize_email(email) when is_binary(email) do
+  def validate_email(changeset) do
+    changeset
+    |> update_change(:email, &normalize_email/1)
+    |> validate_format(:email, ~r/^[^\s]+@[^\s]+\.[^\s]+$/, message: "must be a valid email address")
+  end
+
+  def normalize_email(email) when is_binary(email) do
     email |> String.trim() |> String.downcase()
   end
 

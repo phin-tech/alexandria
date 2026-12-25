@@ -17,6 +17,25 @@ defmodule AlexandriaWeb.ReportComponents do
 
   alias Alexandria.Annotations
 
+  @doc "The report viewer, from the assigns of a LiveView showing an HTML report."
+  def html_report_page(assigns) do
+    ~H"""
+    <.html_report_viewer
+      doc={@doc}
+      pub_id={@pub_id}
+      version={@version}
+      versions={@versions}
+      sandbox_url={@sandbox_url}
+      role_name={@role_name}
+      can_comment={@can_comment}
+      current_user={@current_user}
+      comments={@report_comments}
+      comments_open={@comments_open}
+      replying_id={@report_replying_id}
+    />
+    """
+  end
+
   attr :doc, :map, required: true
   attr :pub_id, :string, required: true
   attr :version, :map, required: true

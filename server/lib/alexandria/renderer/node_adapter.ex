@@ -172,6 +172,7 @@ defmodule Alexandria.Renderer.NodeAdapter do
       Port.close(port)
     end
   rescue
-    _ -> :ok
+    # The port closed by itself after the check above.
+    ArgumentError -> :ok
   end
 end

@@ -240,7 +240,7 @@ export function resolveAnnotationRange(
         ) {
           return { from: start, to: end };
         }
-      } catch {
+      } catch { // swallowed-ok
         // Fall through to exact quote fallback
       }
     }

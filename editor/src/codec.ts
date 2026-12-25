@@ -149,11 +149,11 @@ export function inlinesToPM(inlines: Inline[] | null | undefined, activeMarks: P
       }
       case 'math': {
         if (node.text.length === 0) break;
-        // XSD <inline-math> is xs:string too: the LaTeX source, without nested marks.
+        // XSD <inline-math> holds only the LaTeX source, but can be inside <strong> or <em>.
         out.push({
           type: 'text',
           text: node.text,
-          marks: [{ type: 'inlineMath' }],
+          marks: [...activeMarks, { type: 'inlineMath' }],
         });
         break;
       }
@@ -508,7 +508,7 @@ function pmInlinesToXml(nodes: JSONContent[] | undefined): string {
     if (node.type === 'text') {
       const text = node.text ?? '';
       if (!text) continue;
-      // Preserve `code` or `inlineMath` exclusively if present (the XSD allows no nested elements)
+      // Preserve `code` exclusively if present (XSD <inline-code> allows no nested elements)
       // and filter out unsafe link marks / empty cite refs up front.
       const rawMarks = (node.marks ?? []).filter((m) => {
         if (!['bold', 'strong', 'italic', 'em', 'code', 'inlineMath', 'link', 'cite', 'term'].includes(m.type)) {
@@ -522,9 +522,9 @@ function pmInlinesToXml(nodes: JSONContent[] | undefined): string {
         }
         return true;
       });
-      const plainMark = rawMarks.find((m) => m.type === 'code' || m.type === 'inlineMath');
-      const marks = plainMark
-        ? [plainMark]
+      const codeMark = rawMarks.find((m) => m.type === 'code');
+      const marks = codeMark
+        ? [codeMark]
         : rawMarks.slice().sort((a, b) => markPriority(a.type) - markPriority(b.type));
       segments.push({ text, marks });
     } else if (node.type === 'hardBreak') {
@@ -554,6 +554,7 @@ function markPriority(type: string): number {
     case 'em':
       return 4;
     case 'code':
+    case 'inlineMath':
       return 5;
     default:
       return 10;

@@ -394,7 +394,7 @@ describe('inline content', () => {
     ['em', { type: 'em', children: [text('x')] }, '<em>x</em>'],
     ['code', { type: 'code', text: 'x' }, '<inline-code>x</inline-code>'],
     ['math', { type: 'math', text: 'a < b^2' }, '<inline-math>a &lt; b^2</inline-math>'],
-    ['math in strong', { type: 'strong', children: [{ type: 'math', text: 'x' }] }, '<inline-math>x</inline-math>'],
+    ['math in strong', { type: 'strong', children: [{ type: 'math', text: 'x' }] }, '<strong><inline-math>x</inline-math></strong>'],
     ['link', { type: 'link', href: '/a', title: null, text: 'x' }, '<link href="/a">x</link>'],
     ['cite', { type: 'cite', ref: 'r', text: '[1]' }, '<cite ref="r">[1]</cite>'],
     ['term', { type: 'term', ref: 'd', text: 'x' }, '<term ref="d">x</term>'],

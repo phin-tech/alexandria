@@ -5,6 +5,8 @@ defmodule Alexandria.YDocRoomTest do
 
   import Ecto.Query
 
+  import Alexandria.Eventually
+
   alias Alexandria.{Accounts, Annotations, Publishing, Repo, YDoc}
   alias Alexandria.Collaboration.{DocumentDraft, DocumentYDocUpdate}
   alias AlexandriaWeb.API.Presenters
@@ -46,23 +48,10 @@ defmodule Alexandria.YDocRoomTest do
           1_000 -> Process.demonitor(ref, [:flush])
         end
 
-        wait_unregistered(doc_id, 50)
+        wait_until(fn -> Registry.lookup(Alexandria.YDocRegistry, doc_id) == [] end)
 
       [] ->
         :ok
-    end
-  end
-
-  defp wait_unregistered(_doc_id, 0), do: :ok
-
-  defp wait_unregistered(doc_id, tries) do
-    case Registry.lookup(Alexandria.YDocRegistry, doc_id) do
-      [] ->
-        :ok
-
-      _ ->
-        Process.sleep(10)
-        wait_unregistered(doc_id, tries - 1)
     end
   end
 
@@ -143,10 +132,10 @@ defmodule Alexandria.YDocRoomTest do
       _ = i
     end
 
-    # Wait briefly for debounce timer (250 ms)
-    Process.sleep(450)
+    wait_until(fn ->
+      Repo.aggregate(from(u in DocumentYDocUpdate, where: u.document_id == ^doc.id), :count) == 0
+    end)
 
-    assert Repo.aggregate(from(u in DocumentYDocUpdate, where: u.document_id == ^doc.id), :count) == 0
     draft = Repo.get_by!(DocumentDraft, document_id: doc.id)
     assert is_binary(draft.ydoc_state)
     assert String.length(read_body(doc.id)) == 50

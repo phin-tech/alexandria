@@ -38,8 +38,8 @@
     const next = MODES.includes(mode) ? mode : "system";
     try {
       window.localStorage.setItem(KEY, next);
-    } catch {
-      // Ignore storage errors (private browsing, etc.)
+    } catch { // swallowed-ok
+      // Storage can be unavailable, as in private browsing.
     }
     apply(next);
     window.dispatchEvent(new CustomEvent("alexandria-theme-change", { detail: next }));

@@ -65,14 +65,14 @@ export const CiteMark = Mark.create<CiteOptions>({
 });
 
 /**
- * Inline LaTeX source corresponding to `<inline-math>` in XML v1.0. Like inline
- * code, it takes no other marks.
+ * Inline LaTeX source corresponding to `<inline-math>` in XML v1.0. It can be
+ * bold or italic, but not part of a link, citation, term or code.
  */
 export const InlineMathMark = Mark.create({
   name: 'inlineMath',
   inclusive: false,
   code: true,
-  excludes: '_',
+  excludes: 'inlineMath code link cite term',
 
   parseHTML() {
     return [{ tag: 'span[data-inline-math]' }];

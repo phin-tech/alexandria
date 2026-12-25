@@ -68,7 +68,9 @@
     try {
       const parsed = JSON.parse(el.dataset.anchors || "[]");
       if (Array.isArray(parsed)) quotes = parsed;
-    } catch (_) {}
+    } catch (err) {
+      console.warn("Could not read the report's highlights", err);
+    }
     frame.contentWindow.postMessage({ type: "alexandria:highlight_all", quotes }, "*");
   };
 
@@ -425,7 +427,9 @@
           const cfgEl = document.getElementById(this.el.dataset.configId || "");
           const revision = JSON.parse(cfgEl.dataset.config).draft?.revision ?? 0;
           if (revision !== this._draftRevision) window.location.reload();
-        } catch (_) {}
+        } catch (err) {
+          console.warn("Could not check whether the draft was discarded", err);
+        }
       },
       destroyed() {
         this._editor?.destroy();

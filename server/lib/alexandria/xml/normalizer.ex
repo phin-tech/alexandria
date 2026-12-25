@@ -21,7 +21,7 @@ defmodule Alexandria.XML.Normalizer do
     subtitle = find_optional_text(children, "subtitle")
     summary_elem = find_child(children, "summary")
     summary = if summary_elem, do: normalize_inline_children(elem_children(summary_elem)), else: nil
-    summary_text = if summary, do: inline_to_plain_text(summary), else: nil
+    summary_text = if summary, do: Alexandria.InlineText.to_plain(summary), else: nil
 
     meta =
       case find_child(children, "meta") do
@@ -446,21 +446,6 @@ defmodule Alexandria.XML.Normalizer do
   end
 
   defp trim_leading_text(list), do: list
-
-  defp inline_to_plain_text(inlines) do
-    inlines
-    |> Enum.map(fn
-      %{"type" => "text", "text" => t} -> t
-      %{"type" => "code", "text" => t} -> t
-      %{"type" => "link", "text" => t} -> t
-      %{"type" => "cite", "text" => t} -> t
-      %{"type" => "term", "text" => t} -> t
-      %{"children" => c} -> inline_to_plain_text(c)
-      _ -> ""
-    end)
-    |> Enum.join("")
-    |> collapse_and_trim()
-  end
 
   defp block_element?({:element, name, _, _, _}) do
     name in ~w(paragraph list comparison code figure table chart callout definition quote math section)

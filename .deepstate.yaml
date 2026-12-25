@@ -1,0 +1,21 @@
+# Boundaries for deep-state (https://docs.phin.tech/deep-state/).
+# Contexts own their database access, as is usual in Phoenix, so they are shell.
+min_depth: 2
+shell_paths:
+  - "cli/**"
+  - "server/lib/alexandria_web/**"
+  - "server/lib/alexandria/*.ex"
+  - "server/lib/alexandria/accounts/oidc.ex"
+  - "server/lib/alexandria/mcp_server/**"
+  - "server/lib/alexandria/renderer/**"
+  - "server/lib/alexandria/storage/**"
+  - "server/priv/static/**"
+# Turning documents from one form into another needs no outside state.
+core_paths:
+  - "editor/src/codec.ts"
+  - "renderer/src/**"
+  - "server/lib/alexandria/diff.ex"
+  - "server/lib/alexandria/export/**"
+  - "server/lib/alexandria/inline_text.ex"
+  - "server/lib/alexandria/markdown.ex"
+  - "server/lib/alexandria/xml/**"
